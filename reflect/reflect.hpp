@@ -6,33 +6,27 @@
  * @version C++20
  */
 
-#ifndef REFLECT_HPP
-#define REFLECT_HPP
-
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
 #include <map>
-#include <unordered_map>
 #include <optional>
 #include <variant>
 #include <tuple>
 #include <any>
 #include <type_traits>
-#include <sstream>
 #include <fstream>
-#include <iomanip>
 #include <array>
 #include <memory>
-#include <format>
-#include <functional>
 #include <string_view>
 #include <utility>
 #include <typeinfo>
 #include <filesystem>
 #include <stdexcept>
 #include <concepts>
+#include <span>
+#include <limits>
 
 namespace reflect {
 
@@ -82,49 +76,74 @@ namespace reflect {
 	namespace detail {
 
 		// 成员变量
-		template<typename T> struct member_count : std::integral_constant<size_t, 0> {};
-		template<typename T> constexpr auto member_names() { return std::array<std::string_view, 0>{}; }
-		template<typename T> constexpr auto members() { return std::tuple<>(); }
+		template<typename T> struct field_count : std::integral_constant<size_t, 0> {};
+		template<typename T> constexpr auto field_names() { return std::array<std::string_view, 0>{}; }
+		template<typename T> constexpr auto field_ptrs() { return std::tuple<>(); }
 
 		// 成员函数
-		template<typename T> struct function_count : std::integral_constant<size_t, 0> {};
-		template<typename T> constexpr auto function_names() { return std::array<std::string_view, 0>{}; }
-		template<typename T> constexpr auto functions() { return std::tuple<>(); }
+		template<typename T> struct method_count : std::integral_constant<size_t, 0> {};
+		template<typename T> constexpr auto method_names() { return std::array<std::string_view, 0>{}; }
+		template<typename T> constexpr auto method_ptrs() { return std::tuple<>(); }
 
-		template<typename T> concept Reflectable = member_count<T>::value > 0 || function_count<T>::value > 0;
-		// 序列化只读写 REFLECT_VARS 注册的成员；只注册函数的类型不能当作可序列化。
-		template<typename T> concept Serializable = member_count<T>::value > 0;
+		// 序列化只读写 REFLECT_FIELDS 注册的成员；只注册函数的类型不能当作可序列化。
+		template<typename T> concept Serializable = field_count<T>::value > 0;
 
-		constexpr size_t count_args() { return 0; }
-		template<typename T, typename... Rest>
-		constexpr size_t count_args(T, Rest... rest) { return 1 + count_args(rest...); }
+		template<typename... Args>
+		consteval size_t count_args(Args...) { return sizeof...(Args); }
 
 	}	// namespace detail
 
 	// 反射成员变量
-#define REFLECT_VARS(Struct, ...) \
-		template<> struct reflect::detail::member_count<Struct> \
+#define REFLECT_FIELDS(Struct, ...) \
+		template<> struct reflect::detail::field_count<Struct> \
 			: std::integral_constant<size_t, reflect::detail::count_args(__VA_ARGS__)> {}; \
-		template<> inline constexpr auto reflect::detail::member_names<Struct>() { \
+		template<> inline constexpr auto reflect::detail::field_names<Struct>() { \
 			return reflect::detail::split_names<reflect::detail::count_args(__VA_ARGS__)>(#__VA_ARGS__); \
 		} \
-		template<> inline constexpr auto reflect::detail::members<Struct>() { \
+		template<> inline constexpr auto reflect::detail::field_ptrs<Struct>() { \
 			return std::make_tuple(__VA_ARGS__); \
 		}
 
 
 	// 反射成员函数
-#define REFLECT_FUNCS(Struct, ...) \
-		template<> struct reflect::detail::function_count<Struct> \
+#define REFLECT_METHODS(Struct, ...) \
+		template<> struct reflect::detail::method_count<Struct> \
 			: std::integral_constant<size_t, reflect::detail::count_args(__VA_ARGS__)> { \
-			static_assert(detail::function_count<Struct>::value <= 50, "Too many functions, consider using iterative approach"); \
+			static_assert(detail::method_count<Struct>::value <= 50, "Too many methods, consider using iterative approach"); \
 		}; \
-		template<> inline constexpr auto reflect::detail::function_names<Struct>() { \
+		template<> inline constexpr auto reflect::detail::method_names<Struct>() { \
 			return reflect::detail::split_names<reflect::detail::count_args(__VA_ARGS__)>(#__VA_ARGS__); \
 		} \
-		template<> inline constexpr auto reflect::detail::functions<Struct>() { \
+		template<> inline constexpr auto reflect::detail::method_ptrs<Struct>() { \
 			return std::make_tuple(__VA_ARGS__); \
 		}
+
+	// 公共只读元信息
+	template<typename T>
+	concept HasReflection = detail::field_count<T>::value > 0 || detail::method_count<T>::value > 0;
+
+	template<typename T>
+	inline constexpr size_t field_count_v = detail::field_count<T>::value;
+
+	template<typename T>
+	inline constexpr size_t method_count_v = detail::method_count<T>::value;
+
+	template<typename T>
+	constexpr auto field_names() { return detail::field_names<T>(); }
+
+	template<typename T>
+	constexpr auto method_names() { return detail::method_names<T>(); }
+
+	// 依次回调 (field_name, field_value&)；field_value 保留对象的 const 属性
+	template<typename T, typename F>
+	constexpr void for_each_field(T&& obj, F&& fn) {
+		using U = std::remove_cvref_t<T>;
+		constexpr auto names = detail::field_names<U>();
+		constexpr auto ptrs = detail::field_ptrs<U>();
+		[&]<size_t... Is>(std::index_sequence<Is...>) {
+			(fn(names[Is], std::forward<T>(obj).*std::get<Is>(ptrs)), ...);
+		}(std::make_index_sequence<detail::field_count<U>::value>{});
+	}
 
 
 	// ============================================================================
@@ -136,21 +155,22 @@ namespace reflect {
 		template<size_t N>
 		struct FixedString {
 			char data[N]{};
-			size_t length = N;
 
 			consteval FixedString(const char(&str)[N]) {
 				for (size_t i = 0; i < N; ++i) data[i] = str[i];
 			}
 
 			constexpr std::string_view sv() const { return { data, N - 1 }; }
-
-			constexpr bool operator==(const char* other) const {
-				return sv() == other;
-			}
-			constexpr bool operator==(std::string_view other) const {
-				return sv() == other;
-			}
 		};
+
+		template<typename Class>
+		[[noreturn]] inline void throw_method_not_found(std::string_view name) {
+			throw std::runtime_error("Method '" + std::string(name) + "' not found in " + typeid(Class).name());
+		}
+
+		[[noreturn]] inline void throw_argument_mismatch(std::string_view name) {
+			throw std::runtime_error("Method parameter mismatch or const qualifier error: <" + std::string(name) + ">");
+		}
 
 	}	// namespace detail
 
@@ -159,69 +179,57 @@ namespace reflect {
 	template<typename Class>
 	class Reflection {
 	public:
-		// ============================================================================
-		// 运行时版本
-		// 编译期递归展开进行函数参数检查，运行时名字查找调用
-		// ============================================================================
+		// 运行时名字调用，返回 std::any
 		template<typename Object, typename... Args>
 		static std::any call(Object&& obj, std::string_view name, Args&&... args) {
-			constexpr size_t N = detail::function_count<Class>::value;
+			constexpr size_t N = detail::method_count<Class>::value;
 			return call_impl<0, N>(get_ptr(std::forward<Object>(obj)), name, std::forward<Args>(args)...);
 		}
 
-		// ============================================================================
-		// 运行时版本
-		// 类型化快速路径动态调用 - 编译期签名匹配
-		// ============================================================================
+		// 运行时名字调用，返回 Ret（避免 std::any）
 		template<typename Ret, typename Object, typename... Args>
-		static Ret call_typed(Object&& obj, std::string_view name, Args&&... args) {
-			constexpr size_t N = detail::function_count<Class>::value;
+		static Ret call_as(Object&& obj, std::string_view name, Args&&... args) {
+			constexpr size_t N = detail::method_count<Class>::value;
 			auto obj_ptr = get_ptr(std::forward<Object>(obj));
-			return call_typed_impl<0, N, decltype(obj_ptr), Ret, Args...>(obj_ptr, name, std::forward<Args>(args)...);
+			return call_as_impl<0, N, decltype(obj_ptr), Ret, Args...>(obj_ptr, name, std::forward<Args>(args)...);
 		}
 
-		// ============================================================================
-		// 编译期版本
-		// 编译期字符串查找调用静态调用，函数不存在或参数错误时会直接编译错误
-		// ============================================================================
+		// 编译期名字调用；名字不存在会在编译期报错
 		template<detail::FixedString Name, typename Object, typename... Args>
-		static decltype(auto) static_call(Object&& obj, Args&&... args) {
+		static decltype(auto) call(Object&& obj, Args&&... args) {
 			constexpr size_t idx = find_index<Name>();
-			static_assert(idx != static_cast<size_t>(-1), "Function not found");
+			static_assert(idx != static_cast<size_t>(-1), "Method not found");
 
-			constexpr auto func = std::get<idx>(detail::functions<Class>());
+			constexpr auto func = std::get<idx>(detail::method_ptrs<Class>());
 			return (get_ptr(std::forward<Object>(obj))->*func)(std::forward<Args>(args)...);
 		}
 
 	private:
-		static Class* get_ptr(Class* p) { return p;  }
+		static Class* get_ptr(Class* p) { return p; }
 		static Class* get_ptr(Class& r) { return &r; }
-		static const Class* get_ptr(const Class* p) { return p;  }
+		static const Class* get_ptr(const Class* p) { return p; }
 		static const Class* get_ptr(const Class& r) { return &r; }
 
 		static Class* get_ptr(Class&& r) = delete;
 		static const Class* get_ptr(const Class&& r) = delete;
 
-		// 编译期查找索引
 		template<detail::FixedString Name>
 		static consteval size_t find_index() {
-			constexpr auto names = detail::function_names<Class>();
+			constexpr auto names = detail::method_names<Class>();
 			for (size_t i = 0; i < names.size(); ++i)
 				if (names[i] == Name.sv()) return i;
 			return static_cast<size_t>(-1);
 		}
 
-		// 编译期递归函数参数检查，运行时查找调用
+		// 运行期名字递归比较；小方法集保持这条快路径，避免常数级额外查找开销
 		template<size_t I, size_t N, typename ObjPtr, typename... Args>
 		static std::any call_impl(ObjPtr obj, std::string_view name, Args&&... args) {
-			constexpr auto names = detail::function_names<Class>();
+			constexpr auto names = detail::method_names<Class>();
 
 			if constexpr (I < N) {
 				if (names[I] == name) {
-					constexpr auto funcs = detail::functions<Class>();
-					constexpr auto func = std::get<I>(funcs);
+					constexpr auto func = std::get<I>(detail::method_ptrs<Class>());
 
-					// 检查函数参数是否匹配，不匹配不实例化
 					if constexpr (requires { (obj->*func)(std::forward<Args>(args)...); }) {
 						if constexpr (std::is_void_v<decltype((obj->*func)(std::forward<Args>(args)...))>) {
 							(obj->*func)(std::forward<Args>(args)...);
@@ -232,30 +240,22 @@ namespace reflect {
 						}
 					}
 					else {
-						// 函数参数不匹配
-						throw std::runtime_error(std::format("Function parameter mismatch or const qualifier error: <{}>", name));
+						detail::throw_argument_mismatch(name);
 					}
 				}
-
-				// 不匹配，继续递归
 				return call_impl<I + 1, N>(obj, name, std::forward<Args>(args)...);
 			}
-
-			// 函数没有找到，抛出异常
-			throw std::runtime_error(std::format("Function '{}' not found in {}", name, typeid(Class).name()));
+			detail::throw_method_not_found<Class>(name);
 		}
 
-		// 编译期递归函数参数检查，运行时查找调用
 		template<size_t I, size_t N, typename ObjPtr, typename Ret, typename... Args>
-		static Ret call_typed_impl(ObjPtr obj, std::string_view name, Args&&... args) {
-			constexpr auto names = detail::function_names<Class>();
+		static Ret call_as_impl(ObjPtr obj, std::string_view name, Args&&... args) {
+			constexpr auto names = detail::method_names<Class>();
 
 			if constexpr (I < N) {
 				if (names[I] == name) {
-					constexpr auto funcs = detail::functions<Class>();
-					constexpr auto func = std::get<I>(funcs);
+					constexpr auto func = std::get<I>(detail::method_ptrs<Class>());
 
-					// 检查函数签名
 					if constexpr (std::is_invocable_r_v<Ret, decltype(func), ObjPtr, Args...>) {
 						if constexpr (std::is_void_v<Ret>) {
 							(obj->*func)(std::forward<Args>(args)...);
@@ -266,31 +266,24 @@ namespace reflect {
 						}
 					}
 					else {
-						throw std::runtime_error(std::format("Function parameter mismatch or const qualifier error: <{}>", name));
+						detail::throw_argument_mismatch(name);
 					}
 				}
-
-				// 递归继续查找
-				return call_typed_impl<I + 1, N, ObjPtr, Ret, Args...>(obj, name, std::forward<Args>(args)...);
+				return call_as_impl<I + 1, N, ObjPtr, Ret, Args...>(obj, name, std::forward<Args>(args)...);
 			}
-
-			// 函数没有找到，抛出异常
-			throw std::runtime_error(std::format("Function '{}' not found in {}", name, typeid(Class).name()));
+			detail::throw_method_not_found<Class>(name);
 		}
-
 	};
-
-
 	// ============================================================================
 	// 第四部分：类型特征（用于序列化）
 	// ============================================================================
 
 	namespace detail {
 
-		template<typename T> struct is_container : std::false_type {};
-		template<typename T, typename Alloc> struct is_container<std::vector<T, Alloc>> : std::true_type {};
-		template<typename K, typename V, typename Comp, typename Alloc> struct is_container<std::map<K, V, Comp, Alloc>> : std::true_type {};
-		template<typename T> inline constexpr bool is_container_v = is_container<T>::value;
+		template<typename T> struct is_length_prefixed_container : std::false_type {};
+		template<typename T, typename Alloc> struct is_length_prefixed_container<std::vector<T, Alloc>> : std::true_type {};
+		template<typename K, typename V, typename Comp, typename Alloc> struct is_length_prefixed_container<std::map<K, V, Comp, Alloc>> : std::true_type {};
+		template<typename T> inline constexpr bool is_length_prefixed_container_v = is_length_prefixed_container<T>::value;
 
 		template<typename T> struct is_std_array : std::false_type {};
 		template<typename T, size_t N> struct is_std_array<std::array<T, N>> : std::true_type {};
@@ -300,14 +293,10 @@ namespace reflect {
 		template<typename T> struct is_optional<std::optional<T>> : std::true_type {};
 		template<typename T> inline constexpr bool is_optional_v = is_optional<T>::value;
 
-		template<typename T> struct is_variant : std::false_type {};
-		template<typename... Args> struct is_variant<std::variant<Args...>> : std::true_type {};
-		template<typename T> inline constexpr bool is_variant_v = is_variant<T>::value;
-
-		template<typename T> struct is_smart_ptr : std::false_type {};
-		template<typename T> struct is_smart_ptr<std::unique_ptr<T>> : std::true_type {};
-		template<typename T> struct is_smart_ptr<std::shared_ptr<T>> : std::true_type {};
-		template<typename T> inline constexpr bool is_smart_ptr_v = is_smart_ptr<T>::value;
+		template<typename T> struct is_serializable_smart_ptr : std::false_type {};
+		template<typename T> struct is_serializable_smart_ptr<std::unique_ptr<T>> : std::true_type {};
+		template<typename T> struct is_serializable_smart_ptr<std::shared_ptr<T>> : std::true_type {};
+		template<typename T> inline constexpr bool is_serializable_smart_ptr_v = is_serializable_smart_ptr<T>::value;
 
 	}	// namespace detail
 
@@ -328,17 +317,23 @@ namespace reflect {
 		}
 
 		void write(const std::string& str) {
+			if (str.size() > (std::numeric_limits<uint32_t>::max)()) {
+				throw std::length_error("String too long to serialize");
+			}
 			write(static_cast<uint32_t>(str.size()));
 			data.insert(data.end(), str.begin(), str.end());
 		}
 
 		template<typename T>
-			requires detail::is_container_v<T> || detail::is_std_array_v<T>
+			requires detail::is_length_prefixed_container_v<T> || detail::is_std_array_v<T>
 		void write(const T & container) {
 			if constexpr (detail::is_std_array_v<T>) {
 				for (const auto& item : container) write(item);
 			}
 			else {
+				if (container.size() > (std::numeric_limits<uint32_t>::max)()) {
+					throw std::length_error("Container too large to serialize");
+				}
 				write(static_cast<uint32_t>(container.size()));
 				for (const auto& item : container) {
 					if constexpr (requires { typename T::mapped_type; }) {
@@ -366,7 +361,7 @@ namespace reflect {
 		}
 
 		template<typename T>
-			requires detail::is_smart_ptr_v<T>
+			requires detail::is_serializable_smart_ptr_v<T>
 		void write(const T& ptr) {
 			write(static_cast<bool>(ptr != nullptr));
 			if (ptr) write(*ptr);
@@ -375,14 +370,14 @@ namespace reflect {
 		template<typename T>
 			requires detail::Serializable<T>
 		void write(const T& obj) {
-			write_members(obj, std::make_index_sequence<detail::member_count<T>::value>{});
+			write_fields(obj, std::make_index_sequence<detail::field_count<T>::value>{});
 		}
 
 	private:
 		template<typename T, size_t... Is>
-		void write_members(const T& obj, std::index_sequence<Is...>) {
-			constexpr auto member_ptrs = detail::members<T>();
-			(write(obj.*std::get<Is>(member_ptrs)), ...);
+		void write_fields(const T& obj, std::index_sequence<Is...>) {
+			constexpr auto ptrs = detail::field_ptrs<T>();
+			(write(obj.*std::get<Is>(ptrs)), ...);
 		}
 	};
 
@@ -396,12 +391,15 @@ namespace reflect {
 		size_t size;
 		size_t pos = 0;
 
-		BinaryDeserializer(const std::vector<uint8_t>& d) : data(d.data()), size(d.size()) {}
+		BinaryDeserializer(std::span<const uint8_t> d) : data(d.data()), size(d.size()) {}
+
+		size_t remaining() const noexcept { return size - pos; }
+		bool at_end() const noexcept { return pos == size; }
 
 		template<typename T>
 			requires std::is_arithmetic_v<T> || std::is_enum_v<T>
 		void read(T & value) {
-			if (sizeof(T) > size - pos) throw std::runtime_error("Buffer overflow");
+			if (sizeof(T) > remaining()) throw std::runtime_error("Buffer overflow");
 			std::memcpy(&value, data + pos, sizeof(T));
 			pos += sizeof(T);
 		}
@@ -409,13 +407,13 @@ namespace reflect {
 		void read(std::string& str) {
 			uint32_t len;
 			read(len);
-			if (len > size - pos) throw std::runtime_error("String overflow");
+			if (len > remaining()) throw std::runtime_error("String overflow");
 			str.assign(reinterpret_cast<const char*>(data + pos), len);
 			pos += len;
 		}
 
 		template<typename T>
-			requires detail::is_container_v<T> || detail::is_std_array_v<T>
+			requires detail::is_length_prefixed_container_v<T> || detail::is_std_array_v<T>
 		void read(T & container) {
 			if constexpr (detail::is_std_array_v<T>) {
 				for (auto& item : container) read(item);
@@ -454,7 +452,7 @@ namespace reflect {
 			if (has_val) {
 				typename T::value_type val;
 				read(val);
-				opt = std::move(val);
+				opt.emplace(std::move(val));
 			}
 			else {
 				opt = std::nullopt;
@@ -474,7 +472,7 @@ namespace reflect {
 		}
 
 		template<typename T>
-			requires detail::is_smart_ptr_v<T>
+			requires detail::is_serializable_smart_ptr_v<T>
 		void read(T& ptr) {
 			bool has_val;
 			read(has_val);
@@ -497,7 +495,7 @@ namespace reflect {
 		template<typename T>
 			requires detail::Serializable<T>
 		void read(T& obj) {
-			read_members(obj, std::make_index_sequence<detail::member_count<T>::value>{});
+			read_fields(obj, std::make_index_sequence<detail::field_count<T>::value>{});
 		}
 
 	private:
@@ -506,9 +504,11 @@ namespace reflect {
 			if constexpr (I < sizeof...(Args)) {
 				if (target == I) {
 					using Type = std::variant_alternative_t<I, std::variant<Args...>>;
+					static_assert(std::is_default_constructible_v<Type>,
+						"variant alternative must be default constructible for deserialization");
 					Type val;
 					read(val);
-					var = std::move(val);
+					var.template emplace<I>(std::move(val));
 				}
 				else {
 					read_variant_impl<I + 1, Args...>(var, target);
@@ -517,9 +517,9 @@ namespace reflect {
 		}
 
 		template<typename T, size_t... Is>
-		void read_members(T& obj, std::index_sequence<Is...>) {
-			constexpr auto member_ptrs = detail::members<T>();
-			((this->read(obj.*std::get<Is>(member_ptrs))), ...);
+		void read_fields(T& obj, std::index_sequence<Is...>) {
+			constexpr auto ptrs = detail::field_ptrs<T>();
+			((this->read(obj.*std::get<Is>(ptrs))), ...);
 		}
 	};
 
@@ -536,11 +536,11 @@ namespace reflect {
 	}
 
 	template<typename T>
-	T deserialize_binary(const std::vector<uint8_t>& data) {
+	T deserialize_binary(std::span<const uint8_t> data) {
 		T obj{};
 		BinaryDeserializer des(data);
 		des.read(obj);
-		if (des.pos != data.size()) throw std::runtime_error("Trailing bytes after deserialization");
+		if (!des.at_end()) throw std::runtime_error("Trailing bytes after deserialization");
 		return obj;
 	}
 
@@ -569,10 +569,8 @@ namespace reflect {
 		T obj{};
 		BinaryDeserializer des(data);
 		des.read(obj);
-		if (des.pos != data.size()) throw std::runtime_error("Trailing bytes after deserialization");
+		if (!des.at_end()) throw std::runtime_error("Trailing bytes after deserialization");
 		return obj;
 	}
 
 } // namespace reflect
-
-#endif // REFLECT_HPP

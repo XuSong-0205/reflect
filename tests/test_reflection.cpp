@@ -5,6 +5,7 @@
 
 #include <iostream>
 #include <filesystem>
+#include <span>
 #include "../reflect/reflect.hpp"
 #include "test.h"
 
@@ -38,8 +39,8 @@ struct Address {
     std::string full_address() const { return street + ", " + city; }
 };
 
-REFLECT_VARS(Address, &Address::street, &Address::city, &Address::zipcode);
-REFLECT_FUNCS(Address, &Address::set_zip, &Address::get_zip, &Address::full_address);
+REFLECT_FIELDS(Address, &Address::street, &Address::city, &Address::zipcode);
+REFLECT_METHODS(Address, &Address::set_zip, &Address::get_zip, &Address::full_address);
 
 struct Person {
     std::string name;
@@ -53,8 +54,8 @@ struct Person {
     void add_address(const Address& addr) { addresses.push_back(addr); }
 };
 
-REFLECT_VARS(Person, &Person::name, &Person::age, &Person::salary, &Person::addresses);
-REFLECT_FUNCS(Person, &Person::birthday, &Person::calc_tax, &Person::introduce, &Person::add_address);
+REFLECT_FIELDS(Person, &Person::name, &Person::age, &Person::salary, &Person::addresses);
+REFLECT_METHODS(Person, &Person::birthday, &Person::calc_tax, &Person::introduce, &Person::add_address);
 
 // ============================================================================
 // 测试函数
@@ -63,22 +64,27 @@ REFLECT_FUNCS(Person, &Person::birthday, &Person::calc_tax, &Person::introduce, 
 void test_basic_reflection() {
     std::cout << "=== Test 1: Basic Reflection Info ===" << std::endl;
 
-    constexpr auto var_names = reflect::detail::member_names<Person>();
+    static_assert(reflect::field_count_v<Person> == 4);
+    static_assert(reflect::method_count_v<Person> == 4);
+    static_assert(reflect::HasReflection<Person>);
+    static_assert(!reflect::HasReflection<int>);
+
+    constexpr auto var_names = reflect::field_names<Person>();
     static_assert(var_names.size() == 4);
     static_assert(var_names[0] == "name");
     static_assert(var_names[1] == "age");
     static_assert(var_names[2] == "salary");
     static_assert(var_names[3] == "addresses");
 
-    constexpr auto func_names = reflect::detail::function_names<Person>();
+    constexpr auto func_names = reflect::method_names<Person>();
     static_assert(func_names.size() == 4);
     static_assert(func_names[0] == "birthday");
     static_assert(func_names[1] == "calc_tax");
     static_assert(func_names[2] == "introduce");
     static_assert(func_names[3] == "add_address");
 
-    std::cout << "Person has " << reflect::detail::member_count<Person>::value << " member variables" << std::endl;
-    std::cout << "Person has " << reflect::detail::function_count<Person>::value << " member functions" << std::endl;
+    std::cout << "Person has " << reflect::field_count_v<Person> << " fields" << std::endl;
+    std::cout << "Person has " << reflect::method_count_v<Person> << " methods" << std::endl;
     std::cout << "[ok] Basic reflection info correct" << std::endl;
 }
 
@@ -100,7 +106,7 @@ void test_dynamic_string_call() {
     std::string intro_str = std::any_cast<std::string>(intro);
     std::cout << "Introduction: " << intro_str << std::endl;
 
-    auto tax2 = Reflection<Person>::static_call<"calc_tax">(&p, 0.1);
+    auto tax2 = Reflection<Person>::call<"calc_tax">(&p, 0.1);
     std::cout << "Tax (10% of 20000): " << tax2 << " (expected 2000)" << std::endl;
 
     std::cout << "[ok] Dynamic string call works" << std::endl;
@@ -128,7 +134,49 @@ void test_serialization() {
     REFLECT_CHECK(p2.addresses.size() == 2);
     REFLECT_CHECK(*p2.addresses[0].zipcode == 100000);
 
+    std::span<const uint8_t> data_span(data);
+    Person p_span = deserialize_binary<Person>(data_span);
+    REFLECT_CHECK(p_span.name == p.name);
+    REFLECT_CHECK(p_span.addresses.size() == 2);
+
     std::cout << "[ok] Serialization works" << std::endl;
+}
+
+struct Mixed {
+    std::optional<int> opt;
+    std::variant<int, std::string> var;
+    std::map<std::string, int> scores;
+    std::array<int, 3> triple;
+};
+
+REFLECT_FIELDS(Mixed, &Mixed::opt, &Mixed::var, &Mixed::scores, &Mixed::triple);
+
+void test_serialization_containers() {
+    std::cout << "\n=== Test 14: Optional / Variant / Map / Array ===" << std::endl;
+
+    Mixed value;
+    value.opt = 7;
+    value.var = std::string("hello");
+    value.scores = { { "a", 1 }, { "b", 2 } };
+    value.triple = { 3, 4, 5 };
+
+    Mixed copy = deserialize_binary<Mixed>(serialize_binary(value));
+    REFLECT_CHECK(copy.opt.has_value() && *copy.opt == 7);
+    REFLECT_CHECK(copy.var.index() == 1);
+    REFLECT_CHECK(std::get<std::string>(copy.var) == "hello");
+    REFLECT_CHECK(copy.scores == value.scores);
+    REFLECT_CHECK(copy.triple == value.triple);
+
+    value.opt = std::nullopt;
+    value.var = 42;
+    value.scores.clear();
+    copy = deserialize_binary<Mixed>(serialize_binary(value));
+    REFLECT_CHECK(!copy.opt.has_value());
+    REFLECT_CHECK(copy.var.index() == 0);
+    REFLECT_CHECK(std::get<int>(copy.var) == 42);
+    REFLECT_CHECK(copy.scores.empty());
+
+    std::cout << "[ok] Optional / variant / map / array work" << std::endl;
 }
 
 void test_file_io() {
@@ -220,8 +268,8 @@ struct TestA
     }
 };
 
-REFLECT_VARS(TestA, &TestA::a, &TestA::b);
-REFLECT_FUNCS(TestA, &TestA::foo);
+REFLECT_FIELDS(TestA, &TestA::a, &TestA::b);
+REFLECT_METHODS(TestA, &TestA::foo);
 
 struct TestB : public TestA
 {
@@ -231,7 +279,7 @@ struct TestB : public TestA
     }
 };
 
-REFLECT_FUNCS(TestB, &TestB::foo);
+REFLECT_METHODS(TestB, &TestB::foo);
 
 void test_call_virtual() {
     std::cout << "\n=== Test 7: Call Virtual Method ===" << std::endl;
@@ -239,10 +287,10 @@ void test_call_virtual() {
     TestA a;
     TestB b;
 
-    std::cout << "static_call virtual method: " << std::endl;
-    Reflection<TestA>::static_call<"foo">(a);
-    Reflection<TestA>::static_call<"foo">(b);
-    Reflection<TestB>::static_call<"foo">(b);
+    std::cout << "call virtual method: " << std::endl;
+    Reflection<TestA>::call<"foo">(a);
+    Reflection<TestA>::call<"foo">(b);
+    Reflection<TestB>::call<"foo">(b);
 
     std::cout << "call virtual method: " << std::endl;
     Reflection<TestA>::call(&a, "foo");
@@ -252,20 +300,20 @@ void test_call_virtual() {
     std::cout << "[ok] Virtual method call works" << std::endl;
 }
 
-void test_call_typed()
+void test_call_as()
 {
     std::cout << "\n=== Test 8: Call Typed ===" << std::endl;
 
     Person p{ "王五", 36, 50000.0, {} };
 
-    std::cout << "static_call virtual method: " << std::endl;
-    Reflection<Person>::call_typed<void>(p, "birthday");
+    std::cout << "call virtual method: " << std::endl;
+    Reflection<Person>::call_as<void>(p, "birthday");
 
-    double v1 = Reflection<Person>::call_typed<double>(p, "calc_tax", 0.5);
-    std::cout << "Reflection<Person>::call_typed<double>(p, calc_tax, 0.5): " << v1 << "\n";
+    double v1 = Reflection<Person>::call_as<double>(p, "calc_tax", 0.5);
+    std::cout << "Reflection<Person>::call_as<double>(p, calc_tax, 0.5): " << v1 << "\n";
 
-    std::string s1 = Reflection<Person>::call_typed<std::string>(p, "introduce");
-    std::cout << "Reflection<Person>::call_typed<std::string>(p, introduce): " << s1 << "\n";
+    std::string s1 = Reflection<Person>::call_as<std::string>(p, "introduce");
+    std::cout << "Reflection<Person>::call_as<std::string>(p, introduce): " << s1 << "\n";
 
 
     std::cout << "[ok] Call Typed works" << std::endl;
@@ -281,14 +329,14 @@ struct TestC {
     void foo_c() const { std::cout << "TestC::foo_c\n"; }
 };
 
-REFLECT_VARS(TestC, &TestC::a, &TestC::b, &TestC::c);
-REFLECT_FUNCS(TestC, &TestC::foo_a, &TestC::foo_b, &TestC::foo_c);
+REFLECT_FIELDS(TestC, &TestC::a, &TestC::b, &TestC::c);
+REFLECT_METHODS(TestC, &TestC::foo_a, &TestC::foo_b, &TestC::foo_c);
 
 void test_foreach_struct_members() {
 	std::cout << "\n=== Test 9: Foreach Struct Members ===" << std::endl;
 
     TestC c;
-    constexpr auto func_names = reflect::detail::function_names<TestC>();
+    constexpr auto func_names = reflect::method_names<TestC>();
     for (auto name : func_names) {
         Reflection<TestC>::call(c, name);
     }
@@ -306,44 +354,44 @@ struct Namespaced {
 
 } // namespace reflect_test_ns
 
-REFLECT_VARS(reflect_test_ns::Namespaced, &reflect_test_ns::Namespaced::value);
-REFLECT_FUNCS(reflect_test_ns::Namespaced, &reflect_test_ns::Namespaced::get_value, &reflect_test_ns::Namespaced::set_value);
+REFLECT_FIELDS(reflect_test_ns::Namespaced, &reflect_test_ns::Namespaced::value);
+REFLECT_METHODS(reflect_test_ns::Namespaced, &reflect_test_ns::Namespaced::get_value, &reflect_test_ns::Namespaced::set_value);
 
 struct SpacedFields {
     int alpha = 1;
     int beta = 2;
 };
 
-REFLECT_VARS(SpacedFields, &SpacedFields::alpha , &SpacedFields::beta);
+REFLECT_FIELDS(SpacedFields, &SpacedFields::alpha , &SpacedFields::beta);
 
 struct RvalueParameter {
     int length = 0;
     void take(std::string&& s) { length = static_cast<int>(s.size()); }
 };
 
-REFLECT_FUNCS(RvalueParameter, &RvalueParameter::take);
+REFLECT_METHODS(RvalueParameter, &RvalueParameter::take);
 
 struct FunctionsOnly {
     int hidden = 5;
     void ping() {}
 };
 
-REFLECT_FUNCS(FunctionsOnly, &FunctionsOnly::ping);
+REFLECT_METHODS(FunctionsOnly, &FunctionsOnly::ping);
 
 void test_namespace_and_whitespace_names() {
     std::cout << "\n=== Test 10: Namespace and Whitespace Names ===" << std::endl;
 
-    static_assert(reflect::detail::member_names<reflect_test_ns::Namespaced>()[0] == "value");
-    static_assert(reflect::detail::function_names<reflect_test_ns::Namespaced>()[0] == "get_value");
-    static_assert(reflect::detail::function_names<reflect_test_ns::Namespaced>()[1] == "set_value");
-    static_assert(reflect::detail::member_names<SpacedFields>()[0] == "alpha");
-    static_assert(reflect::detail::member_names<SpacedFields>()[1] == "beta");
+    static_assert(reflect::field_names<reflect_test_ns::Namespaced>()[0] == "value");
+    static_assert(reflect::method_names<reflect_test_ns::Namespaced>()[0] == "get_value");
+    static_assert(reflect::method_names<reflect_test_ns::Namespaced>()[1] == "set_value");
+    static_assert(reflect::field_names<SpacedFields>()[0] == "alpha");
+    static_assert(reflect::field_names<SpacedFields>()[1] == "beta");
 
     reflect_test_ns::Namespaced n;
     REFLECT_CHECK(std::any_cast<int>(Reflection<reflect_test_ns::Namespaced>::call(n, "get_value")) == 10);
     Reflection<reflect_test_ns::Namespaced>::call(n, "set_value", 33);
     REFLECT_CHECK(n.value == 33);
-    REFLECT_CHECK(Reflection<reflect_test_ns::Namespaced>::static_call<"get_value">(n) == 33);
+    REFLECT_CHECK(Reflection<reflect_test_ns::Namespaced>::call<"get_value">(n) == 33);
 
     std::cout << "[ok] Namespace and whitespace names work" << std::endl;
 }
@@ -355,7 +403,7 @@ void test_rvalue_parameter() {
     Reflection<RvalueParameter>::call(r, "take", std::string("hello"));
     REFLECT_CHECK(r.length == 5);
 
-    Reflection<RvalueParameter>::call_typed<void>(r, "take", std::string("hello!"));
+    Reflection<RvalueParameter>::call_as<void>(r, "take", std::string("hello!"));
     REFLECT_CHECK(r.length == 6);
 
     std::string lvalue = "x";
@@ -374,8 +422,8 @@ void test_rvalue_parameter() {
 void test_serialization_guards() {
     std::cout << "\n=== Test 12: Serialization Guards ===" << std::endl;
 
-    static_assert(reflect::detail::Reflectable<FunctionsOnly>);
-    static_assert(!reflect::detail::Serializable<FunctionsOnly>);
+    static_assert(reflect::HasReflection<FunctionsOnly>);
+    static_assert(reflect::field_count_v<FunctionsOnly> == 0);
 
     auto data = serialize_binary(Person{ "测试", 20, 1000.0, {} });
     data.push_back(0);
@@ -414,6 +462,33 @@ void test_serialization_guards() {
     std::cout << "[ok] Serialization guards work" << std::endl;
 }
 
+void test_public_metadata() {
+    std::cout << "\n=== Test 13: Public Metadata ===" << std::endl;
+
+    static_assert(reflect::field_count_v<Person> == 4);
+    static_assert(reflect::method_count_v<Person> == 4);
+    static_assert(reflect::field_names<Person>()[0] == "name");
+    static_assert(reflect::method_names<Person>()[0] == "birthday");
+
+    Person p{ "meta", 20, 100.0, {} };
+    size_t count = 0;
+    reflect::for_each_field(p, [&](std::string_view name, auto& value) {
+        ++count;
+        if (name == "age") {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, int>) value = 21;
+        }
+    });
+    REFLECT_CHECK(count == 4);
+    REFLECT_CHECK(p.age == 21);
+
+    const Person& cp = p;
+    size_t const_count = 0;
+    reflect::for_each_field(cp, [&](std::string_view, const auto&) { ++const_count; });
+    REFLECT_CHECK(const_count == 4);
+
+    std::cout << "[ok] Public metadata works" << std::endl;
+}
+
 
 int test_reflection_main() {
     std::cout << "========================================" << std::endl;
@@ -428,11 +503,13 @@ int test_reflection_main() {
         test_address_reflection();
         test_error_handling();
         test_call_virtual();
-        test_call_typed();
+        test_call_as();
         test_foreach_struct_members();
         test_namespace_and_whitespace_names();
         test_rvalue_parameter();
         test_serialization_guards();
+        test_public_metadata();
+        test_serialization_containers();
 
         std::cout << "\n========================================" << std::endl;
         std::cout << "All tests passed! [ok]" << std::endl;

@@ -41,8 +41,8 @@ struct Calculator {
     }
 };
 
-REFLECT_VARS(Calculator, &Calculator::value);
-REFLECT_FUNCS(Calculator, &Calculator::reset, &Calculator::add, &Calculator::compute, &Calculator::virtual_compute);
+REFLECT_FIELDS(Calculator, &Calculator::value);
+REFLECT_METHODS(Calculator, &Calculator::reset, &Calculator::add, &Calculator::compute, &Calculator::virtual_compute);
 
 // 派生类（测试虚函数）
 struct AdvancedCalculator : Calculator {
@@ -98,7 +98,7 @@ void test_no_arg_call() {
 
     // 2. 静态反射调用
     auto t2 = measure_best_ns(setup, [&]() {
-        Reflection<Calculator>::static_call<"reset">(calc);
+        Reflection<Calculator>::call<"reset">(calc);
         do_not_optimize(calc.value);
     }, ITERATIONS);
 
@@ -111,7 +111,7 @@ void test_no_arg_call() {
 
     // 4. 动态反射调用（类型化快速路径）
     auto t4 = measure_best_ns(setup, [&]() {
-        Reflection<Calculator>::call_typed<void>(calc, "reset");
+        Reflection<Calculator>::call_as<void>(calc, "reset");
         do_not_optimize(calc.value);
     }, ITERATIONS);
 
@@ -152,7 +152,7 @@ void test_single_arg_call() {
 
     // 2. 静态反射调用
     auto t2 = measure_best_ns(setup, [&]() {
-        Reflection<Calculator>::static_call<"add">(calc, random_values[idx++]);
+        Reflection<Calculator>::call<"add">(calc, random_values[idx++]);
         do_not_optimize(calc.value);
     }, ITERATIONS);
 
@@ -165,7 +165,7 @@ void test_single_arg_call() {
 
     // 4. 动态反射调用（类型化快速路径）
     auto t4 = measure_best_ns(setup, [&]() {
-        Reflection<Calculator>::call_typed<void>(calc, "add", random_values[idx++]);
+        Reflection<Calculator>::call_as<void>(calc, "add", random_values[idx++]);
         do_not_optimize(calc.value);
     }, ITERATIONS);
 
@@ -192,7 +192,7 @@ void test_multi_arg_call() {
 
     // 2. 静态反射调用
     auto t2 = measure_best_ns(setup, [&]() {
-        double result = Reflection<Calculator>::static_call<"compute">(calc, 1.0, 2.0, 3.0);
+        double result = Reflection<Calculator>::call<"compute">(calc, 1.0, 2.0, 3.0);
         do_not_optimize(result);
     }, ITERATIONS);
 
@@ -204,7 +204,7 @@ void test_multi_arg_call() {
 
     // 4. 动态反射调用（类型化快速路径）
     auto t4 = measure_best_ns(setup, [&]() {
-        double result = Reflection<Calculator>::call_typed<double>(calc, "compute", 1.0, 2.0, 3.0);
+        double result = Reflection<Calculator>::call_as<double>(calc, "compute", 1.0, 2.0, 3.0);
         do_not_optimize(result);
     }, ITERATIONS);
 
@@ -231,7 +231,7 @@ void test_virtual_call() {
 
     // 2. 静态反射调用（通过基类）
     auto t2 = measure_best_ns(setup, [&]() {
-        double result = Reflection<Calculator>::static_call<"virtual_compute">(*base_ptr, 5.0);
+        double result = Reflection<Calculator>::call<"virtual_compute">(*base_ptr, 5.0);
         do_not_optimize(result);
     }, ITERATIONS);
 
@@ -298,8 +298,8 @@ void test_mixed_workload() {
     auto t2 = measure_best_ns(setup, [&]() {
         const Operation& op = operations[op_index++];
         Calculator& calc = calcs[op.index];
-        if (op.reset) Reflection<Calculator>::static_call<"reset">(calc);
-        else Reflection<Calculator>::static_call<"add">(calc, op.value);
+        if (op.reset) Reflection<Calculator>::call<"reset">(calc);
+        else Reflection<Calculator>::call<"add">(calc, op.value);
         do_not_optimize(calc.value);
     }, ITERATIONS);
 
@@ -322,8 +322,8 @@ void test_mixed_workload() {
     auto t4 = measure_best_ns(setup, [&]() {
         const Operation& op = operations[op_index++];
         Calculator& calc = calcs[op.index];
-        if (op.reset) Reflection<Calculator>::call_typed<void>(calc, "reset");
-        else Reflection<Calculator>::call_typed<void>(calc, "add", op.value);
+        if (op.reset) Reflection<Calculator>::call_as<void>(calc, "reset");
+        else Reflection<Calculator>::call_as<void>(calc, "add", op.value);
         do_not_optimize(calc.value);
     }, ITERATIONS);
 
@@ -345,9 +345,9 @@ void test_name_binding() {
     Calculator calc;
     auto setup = [&]() { calc = Calculator{}; };
 
-    // 1. 编译期名字（static_call）
+    // 1. 编译期名字（call）
     auto t1 = measure_best_ns(setup, [&]() {
-        double result = Reflection<Calculator>::static_call<"compute">(calc, 1.0, 2.0, 3.0);
+        double result = Reflection<Calculator>::call<"compute">(calc, 1.0, 2.0, 3.0);
         do_not_optimize(result);
     }, ITERATIONS);
 
@@ -388,7 +388,7 @@ int test_performance_main() {
         Calculator calc;
         for (int i = 0; i < 100000; ++i) {
             calc.add(1.0);
-            Reflection<Calculator>::static_call<"add">(calc, 1.0);
+            Reflection<Calculator>::call<"add">(calc, 1.0);
             Reflection<Calculator>::call(calc, "add", 1.0);
         }
         do_not_optimize(calc.value);
