@@ -237,7 +237,8 @@ namespace reflect {
 					constexpr auto func = std::get<I>(detail::method_ptrs<Class>());
 
 					if constexpr (requires { (obj->*func)(std::forward<Args>(args)...); }) {
-						if constexpr (std::is_void_v<decltype((obj->*func)(std::forward<Args>(args)...))>) {
+						using result_t = std::invoke_result_t<decltype(func), ObjPtr, Args...>;
+						if constexpr (std::is_void_v<result_t>) {
 							(obj->*func)(std::forward<Args>(args)...);
 							return std::any{};
 						}
@@ -280,6 +281,7 @@ namespace reflect {
 			detail::throw_method_not_found<Class>(name);
 		}
 	};
+
 	// ============================================================================
 	// 第四部分：类型特征（用于序列化）
 	// ============================================================================
