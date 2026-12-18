@@ -236,7 +236,7 @@ namespace reflect {
 				if (names[I] == name) {
 					constexpr auto func = std::get<I>(detail::method_ptrs<Class>());
 
-					if constexpr (requires { (obj->*func)(std::forward<Args>(args)...); }) {
+					if constexpr (std::is_invocable_v<decltype(func), ObjPtr, Args...>) {
 						using result_t = std::invoke_result_t<decltype(func), ObjPtr, Args...>;
 						if constexpr (std::is_void_v<result_t>) {
 							(obj->*func)(std::forward<Args>(args)...);
