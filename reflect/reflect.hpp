@@ -94,27 +94,27 @@ namespace reflect {
 	}	// namespace detail
 
 	// 反射成员变量
-#define REFLECT_FIELDS(Struct, ...) \
-		template<> struct reflect::detail::field_count<Struct> \
+#define REFLECT_FIELDS(Type, ...) \
+		template<> struct reflect::detail::field_count<Type> \
 			: std::integral_constant<size_t, reflect::detail::count_args(__VA_ARGS__)> {}; \
-		template<> inline constexpr auto reflect::detail::field_names<Struct>() { \
+		template<> inline constexpr auto reflect::detail::field_names<Type>() { \
 			return reflect::detail::split_names<reflect::detail::count_args(__VA_ARGS__)>(#__VA_ARGS__); \
 		} \
-		template<> inline constexpr auto reflect::detail::field_ptrs<Struct>() { \
+		template<> inline constexpr auto reflect::detail::field_ptrs<Type>() { \
 			return std::make_tuple(__VA_ARGS__); \
 		}
 
 
 	// 反射成员函数
-#define REFLECT_METHODS(Struct, ...) \
-		template<> struct reflect::detail::method_count<Struct> \
+#define REFLECT_METHODS(Type, ...) \
+		template<> struct reflect::detail::method_count<Type> \
 			: std::integral_constant<size_t, reflect::detail::count_args(__VA_ARGS__)> { \
-			static_assert(detail::method_count<Struct>::value <= 50, "Too many methods, consider using iterative approach"); \
+			static_assert(detail::method_count<Type>::value <= 50, "Too many methods, consider using iterative approach"); \
 		}; \
-		template<> inline constexpr auto reflect::detail::method_names<Struct>() { \
+		template<> inline constexpr auto reflect::detail::method_names<Type>() { \
 			return reflect::detail::split_names<reflect::detail::count_args(__VA_ARGS__)>(#__VA_ARGS__); \
 		} \
-		template<> inline constexpr auto reflect::detail::method_ptrs<Struct>() { \
+		template<> inline constexpr auto reflect::detail::method_ptrs<Type>() { \
 			return std::make_tuple(__VA_ARGS__); \
 		}
 
@@ -129,16 +129,22 @@ namespace reflect {
 	inline constexpr size_t method_count_v = detail::method_count<T>::value;
 
 	template<typename T>
-	constexpr auto field_names() { return detail::field_names<T>(); }
+	inline constexpr auto field_names_v = detail::field_names<T>();
 
 	template<typename T>
-	constexpr auto method_names() { return detail::method_names<T>(); }
+	inline constexpr auto method_names_v = detail::method_names<T>();
+
+	template<typename T>
+	constexpr const auto& field_names() { return field_names_v<T>; }
+
+	template<typename T>
+	constexpr const auto& method_names() { return method_names_v<T>; }
 
 	// 依次回调 (field_name, field_value&)；field_value 保留对象的 const 属性
 	template<typename T, typename F>
 	constexpr void for_each_field(T&& obj, F&& fn) {
 		using U = std::remove_cvref_t<T>;
-		constexpr auto names = detail::field_names<U>();
+		constexpr const auto& names = field_names_v<U>;
 		constexpr auto ptrs = detail::field_ptrs<U>();
 		[&]<size_t... Is>(std::index_sequence<Is...>) {
 			(fn(names[Is], std::forward<T>(obj).*std::get<Is>(ptrs)), ...);
@@ -215,7 +221,7 @@ namespace reflect {
 
 		template<detail::FixedString Name>
 		static consteval size_t find_index() {
-			constexpr auto names = detail::method_names<Class>();
+			constexpr const auto& names = method_names_v<Class>;
 			for (size_t i = 0; i < names.size(); ++i)
 				if (names[i] == Name.sv()) return i;
 			return static_cast<size_t>(-1);
@@ -224,7 +230,7 @@ namespace reflect {
 		// 运行期名字递归比较；小方法集保持这条快路径，避免常数级额外查找开销
 		template<size_t I, size_t N, typename ObjPtr, typename... Args>
 		static std::any call_impl(ObjPtr obj, std::string_view name, Args&&... args) {
-			constexpr auto names = detail::method_names<Class>();
+			constexpr const auto& names = method_names_v<Class>;
 
 			if constexpr (I < N) {
 				if (names[I] == name) {
@@ -250,7 +256,7 @@ namespace reflect {
 
 		template<size_t I, size_t N, typename ObjPtr, typename Ret, typename... Args>
 		static Ret call_as_impl(ObjPtr obj, std::string_view name, Args&&... args) {
-			constexpr auto names = detail::method_names<Class>();
+			constexpr const auto& names = method_names_v<Class>;
 
 			if constexpr (I < N) {
 				if (names[I] == name) {

@@ -69,14 +69,14 @@ void test_basic_reflection() {
     static_assert(reflect::HasReflection<Person>);
     static_assert(!reflect::HasReflection<int>);
 
-    constexpr auto var_names = reflect::field_names<Person>();
+    constexpr const auto& var_names = reflect::field_names<Person>();
     static_assert(var_names.size() == 4);
     static_assert(var_names[0] == "name");
     static_assert(var_names[1] == "age");
     static_assert(var_names[2] == "salary");
     static_assert(var_names[3] == "addresses");
 
-    constexpr auto func_names = reflect::method_names<Person>();
+    constexpr const auto& func_names = reflect::method_names<Person>();
     static_assert(func_names.size() == 4);
     static_assert(func_names[0] == "birthday");
     static_assert(func_names[1] == "calc_tax");
@@ -336,7 +336,7 @@ void test_foreach_struct_members() {
 	std::cout << "\n=== Test 9: Foreach Struct Members ===" << std::endl;
 
     TestC c;
-    constexpr auto func_names = reflect::method_names<TestC>();
+    constexpr const auto& func_names = reflect::method_names<TestC>();
     for (auto name : func_names) {
         Reflection<TestC>::call(c, name);
     }

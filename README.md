@@ -9,7 +9,7 @@
   - `Reflection<T>::call<"name">(obj, ...)`
   - `Reflection<T>::call_as<Ret>(obj, "name", ...)`
   - `Reflection<T>::call(obj, "name", ...)`（返回 `std::any`）
-- 只读元信息：`field_count_v<T>`、`field_names<T>()`、`method_count_v<T>`、`method_names<T>()`、`for_each_field(obj, fn)`、`HasReflection<T>`
+- 只读元信息：`field_count_v<T>`、`method_count_v<T>`、`field_names_v<T>` / `method_names_v<T>`（静态数组）、`field_names<T>()` / `method_names<T>()`（返回 const 引用）、`for_each_field(obj, fn)`、`HasReflection<T>`
 - 二进制序列化：算术类型、枚举、`std::string`、`std::vector`、`std::map`、`std::array`、`std::optional`、`std::variant`、`std::unique_ptr` / `std::shared_ptr` 以及 `REFLECT_FIELDS` 注册的类
 - `deserialize_binary<T>` 接受 `std::span<const uint8_t>`（`std::vector` / 数组可直接传入）
 
