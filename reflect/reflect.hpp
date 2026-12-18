@@ -2,7 +2,7 @@
 
 /**
  * @file reflect.hpp
- * @brief ÏÖ´úC++·´ÉäĞòÁĞ»¯¿â - Ö§³Ö³ÉÔ±±äÁ¿ºÍ³ÉÔ±º¯Êı·´Éä
+ * @brief ç°ä»£C++åå°„åºåˆ—åŒ–åº“ - æ”¯æŒæˆå‘˜å˜é‡å’Œæˆå‘˜å‡½æ•°åå°„
  * @version C++20
  */
 
@@ -28,6 +28,8 @@
 #include <format>
 #include <functional>
 #include <string_view>
+#include <utility>
+#include <typeinfo>
 #include <filesystem>
 #include <stdexcept>
 #include <concepts>
@@ -35,20 +37,25 @@
 namespace reflect {
 
 	// ============================================================================
-	// µÚÒ»²¿·Ö£º±àÒëÆÚ×Ö·û´®´¦Àí
+	// ç¬¬ä¸€éƒ¨åˆ†ï¼šç¼–è¯‘æœŸå­—ç¬¦ä¸²å¤„ç†
 	// ============================================================================
 
 	namespace detail {
 
+		consteval std::string_view trim(std::string_view sv) {
+			while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t')) sv.remove_prefix(1);
+			while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t')) sv.remove_suffix(1);
+			return sv;
+		}
+
 		consteval std::string_view extract_name(std::string_view sv) {
-			size_t start = 0;
-			size_t pos = sv.find("::", start);
+			sv = trim(sv);
+			size_t pos = sv.rfind("::");
 			if (pos != std::string_view::npos) {
 				pos += 2;
-				while (pos < sv.size() && sv[pos] == ' ') ++pos;
-				return sv.substr(pos);
+				return trim(sv.substr(pos));
 			}
-			return sv.substr(start);
+			return sv;
 		}
 
 		template<size_t N>
@@ -69,22 +76,24 @@ namespace reflect {
 
 
 	// ============================================================================
-	// µÚ¶ş²¿·Ö£º·´ÉäºêÏµÍ³
+	// ç¬¬äºŒéƒ¨åˆ†ï¼šåå°„å®ç³»ç»Ÿ
 	// ============================================================================
 
 	namespace detail {
 
-		// ³ÉÔ±±äÁ¿
+		// æˆå‘˜å˜é‡
 		template<typename T> struct member_count : std::integral_constant<size_t, 0> {};
 		template<typename T> constexpr auto member_names() { return std::array<std::string_view, 0>{}; }
 		template<typename T> constexpr auto members() { return std::tuple<>(); }
 
-		// ³ÉÔ±º¯Êı
+		// æˆå‘˜å‡½æ•°
 		template<typename T> struct function_count : std::integral_constant<size_t, 0> {};
 		template<typename T> constexpr auto function_names() { return std::array<std::string_view, 0>{}; }
 		template<typename T> constexpr auto functions() { return std::tuple<>(); }
 
 		template<typename T> concept Reflectable = member_count<T>::value > 0 || function_count<T>::value > 0;
+		// åºåˆ—åŒ–åªè¯»å†™ REFLECT_VARS æ³¨å†Œçš„æˆå‘˜ï¼›åªæ³¨å†Œå‡½æ•°çš„ç±»å‹ä¸èƒ½å½“ä½œå¯åºåˆ—åŒ–ã€‚
+		template<typename T> concept Serializable = member_count<T>::value > 0;
 
 		constexpr size_t count_args() { return 0; }
 		template<typename T, typename... Rest>
@@ -92,7 +101,7 @@ namespace reflect {
 
 	}	// namespace detail
 
-	// ·´Éä³ÉÔ±±äÁ¿
+	// åå°„æˆå‘˜å˜é‡
 #define REFLECT_VARS(Struct, ...) \
 		template<> struct reflect::detail::member_count<Struct> \
 			: std::integral_constant<size_t, reflect::detail::count_args(__VA_ARGS__)> {}; \
@@ -104,7 +113,7 @@ namespace reflect {
 		}
 
 
-	// ·´Éä³ÉÔ±º¯Êı
+	// åå°„æˆå‘˜å‡½æ•°
 #define REFLECT_FUNCS(Struct, ...) \
 		template<> struct reflect::detail::function_count<Struct> \
 			: std::integral_constant<size_t, reflect::detail::count_args(__VA_ARGS__)> { \
@@ -119,7 +128,7 @@ namespace reflect {
 
 
 	// ============================================================================
-	// µÚÈı²¿·Ö£º·´ÉäÏµÍ³£¨¶¯¾²Ì¬·´Éäµ÷ÓÃ£¬ÔËĞĞÊ±×Ö·û´®µ÷ÓÃ£©
+	// ç¬¬ä¸‰éƒ¨åˆ†ï¼šåå°„ç³»ç»Ÿï¼ˆåŠ¨é™æ€åå°„è°ƒç”¨ï¼Œè¿è¡Œæ—¶å­—ç¬¦ä¸²è°ƒç”¨ï¼‰
 	// ============================================================================
 
 	namespace detail {
@@ -146,13 +155,13 @@ namespace reflect {
 	}	// namespace detail
 
 
-	// ·´Éäµ÷ÓÃ½Ó¿Ú
+	// åå°„è°ƒç”¨æ¥å£
 	template<typename Class>
 	class Reflection {
 	public:
 		// ============================================================================
-		// ÔËĞĞÊ±°æ±¾
-		// ±àÒëÆÚµİ¹éÕ¹¿ª½øĞĞº¯Êı²ÎÊı¼ì²é£¬ÔËĞĞÊ±Ãû×Ö²éÕÒµ÷ÓÃ
+		// è¿è¡Œæ—¶ç‰ˆæœ¬
+		// ç¼–è¯‘æœŸé€’å½’å±•å¼€è¿›è¡Œå‡½æ•°å‚æ•°æ£€æŸ¥ï¼Œè¿è¡Œæ—¶åå­—æŸ¥æ‰¾è°ƒç”¨
 		// ============================================================================
 		template<typename Object, typename... Args>
 		static std::any call(Object&& obj, std::string_view name, Args&&... args) {
@@ -161,8 +170,8 @@ namespace reflect {
 		}
 
 		// ============================================================================
-		// ÔËĞĞÊ±°æ±¾
-		// ÀàĞÍ»¯¿ìËÙÂ·¾¶¶¯Ì¬µ÷ÓÃ - ±àÒëÆÚÇ©ÃûÆ¥Åä
+		// è¿è¡Œæ—¶ç‰ˆæœ¬
+		// ç±»å‹åŒ–å¿«é€Ÿè·¯å¾„åŠ¨æ€è°ƒç”¨ - ç¼–è¯‘æœŸç­¾ååŒ¹é…
 		// ============================================================================
 		template<typename Ret, typename Object, typename... Args>
 		static Ret call_typed(Object&& obj, std::string_view name, Args&&... args) {
@@ -172,8 +181,8 @@ namespace reflect {
 		}
 
 		// ============================================================================
-		// ±àÒëÆÚ°æ±¾
-		// ±àÒëÆÚ×Ö·û´®²éÕÒµ÷ÓÃ¾²Ì¬µ÷ÓÃ£¬º¯Êı²»´æÔÚ»ò²ÎÊı´íÎóÊ±»áÖ±½Ó±àÒë´íÎó
+		// ç¼–è¯‘æœŸç‰ˆæœ¬
+		// ç¼–è¯‘æœŸå­—ç¬¦ä¸²æŸ¥æ‰¾è°ƒç”¨é™æ€è°ƒç”¨ï¼Œå‡½æ•°ä¸å­˜åœ¨æˆ–å‚æ•°é”™è¯¯æ—¶ä¼šç›´æ¥ç¼–è¯‘é”™è¯¯
 		// ============================================================================
 		template<detail::FixedString Name, typename Object, typename... Args>
 		static decltype(auto) static_call(Object&& obj, Args&&... args) {
@@ -193,7 +202,7 @@ namespace reflect {
 		static Class* get_ptr(Class&& r) = delete;
 		static const Class* get_ptr(const Class&& r) = delete;
 
-		// ±àÒëÆÚ²éÕÒË÷Òı
+		// ç¼–è¯‘æœŸæŸ¥æ‰¾ç´¢å¼•
 		template<detail::FixedString Name>
 		static consteval size_t find_index() {
 			constexpr auto names = detail::function_names<Class>();
@@ -202,7 +211,7 @@ namespace reflect {
 			return static_cast<size_t>(-1);
 		}
 
-		// ±àÒëÆÚµİ¹éº¯Êı²ÎÊı¼ì²é£¬ÔËĞĞÊ±²éÕÒµ÷ÓÃ
+		// ç¼–è¯‘æœŸé€’å½’å‡½æ•°å‚æ•°æ£€æŸ¥ï¼Œè¿è¡Œæ—¶æŸ¥æ‰¾è°ƒç”¨
 		template<size_t I, size_t N, typename ObjPtr, typename... Args>
 		static std::any call_impl(ObjPtr obj, std::string_view name, Args&&... args) {
 			constexpr auto names = detail::function_names<Class>();
@@ -212,9 +221,9 @@ namespace reflect {
 					constexpr auto funcs = detail::functions<Class>();
 					constexpr auto func = std::get<I>(funcs);
 
-					// ¼ì²éº¯Êı²ÎÊıÊÇ·ñÆ¥Åä£¬²»Æ¥Åä²»ÊµÀı»¯
+					// æ£€æŸ¥å‡½æ•°å‚æ•°æ˜¯å¦åŒ¹é…ï¼Œä¸åŒ¹é…ä¸å®ä¾‹åŒ–
 					if constexpr (requires { (obj->*func)(std::forward<Args>(args)...); }) {
-						if constexpr (std::is_void_v<decltype((obj->*func)(args...))>) {
+						if constexpr (std::is_void_v<decltype((obj->*func)(std::forward<Args>(args)...))>) {
 							(obj->*func)(std::forward<Args>(args)...);
 							return std::any{};
 						}
@@ -223,20 +232,20 @@ namespace reflect {
 						}
 					}
 					else {
-						// º¯Êı²ÎÊı²»Æ¥Åä
+						// å‡½æ•°å‚æ•°ä¸åŒ¹é…
 						throw std::runtime_error(std::format("Function parameter mismatch or const qualifier error: <{}>", name));
 					}
 				}
 
-				// ²»Æ¥Åä£¬¼ÌĞøµİ¹é
+				// ä¸åŒ¹é…ï¼Œç»§ç»­é€’å½’
 				return call_impl<I + 1, N>(obj, name, std::forward<Args>(args)...);
 			}
 
-			// º¯ÊıÃ»ÓĞÕÒµ½£¬Å×³öÒì³£
+			// å‡½æ•°æ²¡æœ‰æ‰¾åˆ°ï¼ŒæŠ›å‡ºå¼‚å¸¸
 			throw std::runtime_error(std::format("Function '{}' not found in {}", name, typeid(Class).name()));
 		}
 
-		// ±àÒëÆÚµİ¹éº¯Êı²ÎÊı¼ì²é£¬ÔËĞĞÊ±²éÕÒµ÷ÓÃ
+		// ç¼–è¯‘æœŸé€’å½’å‡½æ•°å‚æ•°æ£€æŸ¥ï¼Œè¿è¡Œæ—¶æŸ¥æ‰¾è°ƒç”¨
 		template<size_t I, size_t N, typename ObjPtr, typename Ret, typename... Args>
 		static Ret call_typed_impl(ObjPtr obj, std::string_view name, Args&&... args) {
 			constexpr auto names = detail::function_names<Class>();
@@ -246,7 +255,7 @@ namespace reflect {
 					constexpr auto funcs = detail::functions<Class>();
 					constexpr auto func = std::get<I>(funcs);
 
-					// ¼ì²éº¯ÊıÇ©Ãû
+					// æ£€æŸ¥å‡½æ•°ç­¾å
 					if constexpr (std::is_invocable_r_v<Ret, decltype(func), ObjPtr, Args...>) {
 						if constexpr (std::is_void_v<Ret>) {
 							(obj->*func)(std::forward<Args>(args)...);
@@ -261,11 +270,11 @@ namespace reflect {
 					}
 				}
 
-				// µİ¹é¼ÌĞø²éÕÒ
+				// é€’å½’ç»§ç»­æŸ¥æ‰¾
 				return call_typed_impl<I + 1, N, ObjPtr, Ret, Args...>(obj, name, std::forward<Args>(args)...);
 			}
 
-			// º¯ÊıÃ»ÓĞÕÒµ½£¬Å×³öÒì³£
+			// å‡½æ•°æ²¡æœ‰æ‰¾åˆ°ï¼ŒæŠ›å‡ºå¼‚å¸¸
 			throw std::runtime_error(std::format("Function '{}' not found in {}", name, typeid(Class).name()));
 		}
 
@@ -273,7 +282,7 @@ namespace reflect {
 
 
 	// ============================================================================
-	// µÚËÄ²¿·Ö£ºÀàĞÍÌØÕ÷£¨ÓÃÓÚĞòÁĞ»¯£©
+	// ç¬¬å››éƒ¨åˆ†ï¼šç±»å‹ç‰¹å¾ï¼ˆç”¨äºåºåˆ—åŒ–ï¼‰
 	// ============================================================================
 
 	namespace detail {
@@ -304,7 +313,7 @@ namespace reflect {
 
 
 	// ============================================================================
-	// µÚÎå²¿·Ö£º¶ş½øÖÆĞòÁĞ»¯Æ÷
+	// ç¬¬äº”éƒ¨åˆ†ï¼šäºŒè¿›åˆ¶åºåˆ—åŒ–å™¨
 	// ============================================================================
 
 	class BinarySerializer {
@@ -364,11 +373,9 @@ namespace reflect {
 		}
 
 		template<typename T>
-			requires detail::Reflectable<T>
+			requires detail::Serializable<T>
 		void write(const T& obj) {
-			if constexpr (detail::member_count<T>::value > 0) {
-				write_members(obj, std::make_index_sequence<detail::member_count<T>::value>{});
-			}
+			write_members(obj, std::make_index_sequence<detail::member_count<T>::value>{});
 		}
 
 	private:
@@ -380,7 +387,7 @@ namespace reflect {
 	};
 
 	// ============================================================================
-	// µÚÁù²¿·Ö£º¶ş½øÖÆ·´ĞòÁĞ»¯Æ÷
+	// ç¬¬å…­éƒ¨åˆ†ï¼šäºŒè¿›åˆ¶ååºåˆ—åŒ–å™¨
 	// ============================================================================
 
 	class BinaryDeserializer {
@@ -394,7 +401,7 @@ namespace reflect {
 		template<typename T>
 			requires std::is_arithmetic_v<T> || std::is_enum_v<T>
 		void read(T & value) {
-			if (pos + sizeof(T) > size) throw std::runtime_error("Buffer overflow");
+			if (sizeof(T) > size - pos) throw std::runtime_error("Buffer overflow");
 			std::memcpy(&value, data + pos, sizeof(T));
 			pos += sizeof(T);
 		}
@@ -402,7 +409,7 @@ namespace reflect {
 		void read(std::string& str) {
 			uint32_t len;
 			read(len);
-			if (pos + len > size) throw std::runtime_error("String overflow");
+			if (len > size - pos) throw std::runtime_error("String overflow");
 			str.assign(reinterpret_cast<const char*>(data + pos), len);
 			pos += len;
 		}
@@ -417,7 +424,11 @@ namespace reflect {
 				uint32_t len;
 				read(len);
 				container.clear();
-				if constexpr (requires { container.reserve(0); }) container.reserve(len);
+				if constexpr (requires { container.reserve(0); }) {
+					// ä¸æŒ‰è¾“å…¥é•¿åº¦ç›´æ¥å¤§é¢é¢„åˆ†é…ï¼Œé¿å…åæ•°æ®ç¬æ—¶å ç”¨å¤§é‡å†…å­˜
+					constexpr size_t max_reserve = 1 << 20;
+					container.reserve(len < max_reserve ? static_cast<size_t>(len) : max_reserve);
+				}
 				for (uint32_t i = 0; i < len; ++i) {
 					if constexpr (requires { typename T::mapped_type; }) {
 						typename T::key_type key;
@@ -484,11 +495,9 @@ namespace reflect {
 		}
 
 		template<typename T>
-			requires detail::Reflectable<T>
+			requires detail::Serializable<T>
 		void read(T& obj) {
-			if constexpr (detail::member_count<T>::value > 0) {
-				read_members(obj, std::make_index_sequence<detail::member_count<T>::value>{});
-			}
+			read_members(obj, std::make_index_sequence<detail::member_count<T>::value>{});
 		}
 
 	private:
@@ -516,7 +525,7 @@ namespace reflect {
 
 
 	// ============================================================================
-	// µÚÆß²¿·Ö£º±ã½İAPI
+	// ç¬¬ä¸ƒéƒ¨åˆ†ï¼šä¾¿æ·API
 	// ============================================================================
 
 	template<typename T>
@@ -531,6 +540,7 @@ namespace reflect {
 		T obj{};
 		BinaryDeserializer des(data);
 		des.read(obj);
+		if (des.pos != data.size()) throw std::runtime_error("Trailing bytes after deserialization");
 		return obj;
 	}
 
@@ -552,13 +562,14 @@ namespace reflect {
 		std::vector<uint8_t> data;
 		size_t file_size = std::filesystem::file_size(file_path);
 		data.resize(file_size);
-		std::basic_ifstream<uint8_t, std::char_traits<uint8_t>> file(file_path.data(), std::ios::binary);
+		std::basic_ifstream<uint8_t, std::char_traits<uint8_t>> file(std::string(file_path), std::ios::binary);
 		if (!file) throw std::runtime_error("Failed to open file for reading: " + std::string(file_path));
 		file.read(data.data(), data.size());
 		if (!file) throw std::runtime_error("Failed to read file: " + std::string(file_path));
 		T obj{};
 		BinaryDeserializer des(data);
 		des.read(obj);
+		if (des.pos != data.size()) throw std::runtime_error("Trailing bytes after deserialization");
 		return obj;
 	}
 

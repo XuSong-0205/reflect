@@ -1,10 +1,9 @@
 /**
- * @file test_reflect.cpp
- * @brief ·´Éä¿âÍêÕû²âÊÔ
+ * @file test_reflection.cpp
+ * @brief åå°„åº“å®Œæ•´æµ‹è¯•
  */
 
 #include <iostream>
-#include <cassert>
 #include <filesystem>
 #include "../reflect/reflect.hpp"
 #include "test.h"
@@ -18,7 +17,7 @@ using reflect::serialize_to_file;
 using reflect::deserialize_from_file;
 
 // ============================================================================
-// ¶¨Òå²âÊÔÀà
+// å®šä¹‰æµ‹è¯•ç±»
 // ============================================================================
 
 struct Address {
@@ -26,10 +25,10 @@ struct Address {
     std::string city;
     std::shared_ptr<uint32_t> zipcode;
 
-    // Ä¬ÈÏ¹¹Ôìº¯Êı
+    // é»˜è®¤æ„é€ å‡½æ•°
     Address() = default;
 
-    // ´ø²ÎÊıµÄ¹¹Ôìº¯Êı£¨ÓÃÓÚ³õÊ¼»¯£©
+    // å¸¦å‚æ•°çš„æ„é€ å‡½æ•°ï¼ˆç”¨äºåˆå§‹åŒ–ï¼‰
     Address(std::string s, std::string c, std::shared_ptr<uint32_t> z)
         : street(std::move(s)), city(std::move(c)), zipcode(std::move(z)) {
     }
@@ -58,7 +57,7 @@ REFLECT_VARS(Person, &Person::name, &Person::age, &Person::salary, &Person::addr
 REFLECT_FUNCS(Person, &Person::birthday, &Person::calc_tax, &Person::introduce, &Person::add_address);
 
 // ============================================================================
-// ²âÊÔº¯Êı
+// æµ‹è¯•å‡½æ•°
 // ============================================================================
 
 void test_basic_reflection() {
@@ -86,16 +85,16 @@ void test_basic_reflection() {
 void test_dynamic_string_call() {
     std::cout << "\n=== Test 2: Dynamic String-based Call ===" << std::endl;
 
-    Person p{ "ÀîËÄ", 30, 20000.0, {} };
+    Person p{ "æå››", 30, 20000.0, {} };
 
     Reflection<Person>::call(&p, "birthday");
     std::cout << "After birthday: age = " << p.age << " (expected 31)" << std::endl;
-    assert(p.age == 31);
+    REFLECT_CHECK(p.age == 31);
 
     std::any tax_result = Reflection<Person>::call(&p, "calc_tax", 0.2);
     double tax = std::any_cast<double>(tax_result);
     std::cout << "Tax (20% of 20000): " << tax << " (expected 4000)" << std::endl;
-    assert(tax == 4000.0);
+    REFLECT_CHECK(tax == 4000.0);
 
     std::any intro = Reflection<Person>::call(&p, "introduce");
     std::string intro_str = std::any_cast<std::string>(intro);
@@ -110,10 +109,10 @@ void test_dynamic_string_call() {
 void test_serialization() {
     std::cout << "\n=== Test 3: Binary Serialization ===" << std::endl;
 
-    Address addr1{ "³¤°²½Ö1ºÅ", "±±¾©", std::make_shared<uint32_t>(100000) };
-    Address addr2{ "ÄÏ¾©Â·2ºÅ", "ÉÏº£", std::make_shared<uint32_t>(200000) };
+    Address addr1{ "é•¿å®‰è¡—1å·", "åŒ—äº¬", std::make_shared<uint32_t>(100000) };
+    Address addr2{ "å—äº¬è·¯2å·", "ä¸Šæµ·", std::make_shared<uint32_t>(200000) };
 
-    Person p{ "ÍõÎå", 25, 12000.0, {} };
+    Person p{ "ç‹äº”", 25, 12000.0, {} };
     p.addresses.push_back(std::move(addr1));
     p.addresses.push_back(std::move(addr2));
 
@@ -124,10 +123,10 @@ void test_serialization() {
     std::cout << "De serialized: " << p2.name << ", " << p2.age << " years old" << std::endl;
     std::cout << "Addresses count: " << p2.addresses.size() << std::endl;
 
-    assert(p2.name == p.name);
-    assert(p2.age == p.age);
-    assert(p2.addresses.size() == 2);
-    assert(*p2.addresses[0].zipcode == 100000);
+    REFLECT_CHECK(p2.name == p.name);
+    REFLECT_CHECK(p2.age == p.age);
+    REFLECT_CHECK(p2.addresses.size() == 2);
+    REFLECT_CHECK(*p2.addresses[0].zipcode == 100000);
 
     std::cout << "[ok] Serialization works" << std::endl;
 }
@@ -137,8 +136,8 @@ void test_file_io() {
 
     std::string test_file = (std::filesystem::current_path() / "test_person.bin").string();
 
-    Person p{ "ÕÔÁù", 35, 30000.0, {} };
-    p.addresses.push_back(Address{ "²âÊÔÂ·", "²âÊÔÊĞ", std::make_shared<uint32_t>(12345) });
+    Person p{ "èµµå…­", 35, 30000.0, {} };
+    p.addresses.push_back(Address{ "æµ‹è¯•è·¯", "æµ‹è¯•å¸‚", std::make_shared<uint32_t>(12345) });
 
     serialize_to_file(p, test_file);
     std::cout << "Written to " << test_file << std::endl;
@@ -146,8 +145,14 @@ void test_file_io() {
     Person p2 = deserialize_from_file<Person>(test_file);
     std::cout << "Read from file: " << p2.name << ", " << p2.age << " years old" << std::endl;
 
-    assert(p2.name == p.name);
-    assert(p2.salary == p.salary);
+    REFLECT_CHECK(p2.name == p.name);
+    REFLECT_CHECK(p2.salary == p.salary);
+
+    // string_view ä¸è¦æ±‚ä»¥ 0 ç»“å°¾ï¼Œè¯»å–æ–‡ä»¶æ—¶ä¸èƒ½ç”¨ data() ç›´æ¥å½“ C å­—ç¬¦ä¸²
+    std::string path_storage = test_file + "GARBAGE";
+    std::string_view path_view(path_storage.data(), test_file.size());
+    Person p3 = deserialize_from_file<Person>(path_view);
+    REFLECT_CHECK(p3.name == p.name);
 
     std::filesystem::remove(test_file);
 
@@ -157,7 +162,7 @@ void test_file_io() {
 void test_address_reflection() {
     std::cout << "\n=== Test 5: Address Class Reflection ===" << std::endl;
 
-    Address addr{ "²âÊÔ½Ö", "²âÊÔÊĞ", std::make_shared<uint32_t>(99999) };
+    Address addr{ "æµ‹è¯•è¡—", "æµ‹è¯•å¸‚", std::make_shared<uint32_t>(99999) };
 
     std::any zip1 = Reflection<Address>::call(&addr, "get_zip");
     std::cout << "Original zip: " << std::any_cast<uint32_t>(zip1) << std::endl;
@@ -176,11 +181,11 @@ void test_address_reflection() {
 void test_error_handling() {
     std::cout << "\n=== Test 6: Error Handling ===" << std::endl;
 
-    Person p{ "²âÊÔ", 20, 1000.0, {} };
+    Person p{ "æµ‹è¯•", 20, 1000.0, {} };
 
     try {
         Reflection<Person>::call(&p, "nonexistent");
-        assert(false);
+        REFLECT_CHECK(false);
     }
     catch (const std::runtime_error& e) {
         std::cout << "[ok] Caught expected error: " << e.what() << std::endl;
@@ -188,7 +193,7 @@ void test_error_handling() {
 
     try {
         Reflection<Person>::call(&p, "calc_tax");
-        assert(false);
+        REFLECT_CHECK(false);
     }
     catch (const std::runtime_error& e) {
         std::cout << "[ok] Caught arg count error: " << e.what() << std::endl;
@@ -196,7 +201,7 @@ void test_error_handling() {
 
     try {
         auto p2 = deserialize_from_file<Person>("nonexistent_file.bin");
-        assert(false);
+        REFLECT_CHECK(false);
     }
     catch (const std::runtime_error& e) {
         std::cout << "[ok] Caught file error: " << e.what() << std::endl;
@@ -251,7 +256,7 @@ void test_call_typed()
 {
     std::cout << "\n=== Test 8: Call Typed ===" << std::endl;
 
-    Person p{ "ÍõÎå", 36, 50000.0, {} };
+    Person p{ "ç‹äº”", 36, 50000.0, {} };
 
     std::cout << "static_call virtual method: " << std::endl;
     Reflection<Person>::call_typed<void>(p, "birthday");
@@ -291,6 +296,124 @@ void test_foreach_struct_members() {
 	std::cout << "[ok] Foreach Struct Members works" << std::endl;
 }
 
+namespace reflect_test_ns {
+
+struct Namespaced {
+    int value = 10;
+    int get_value() const { return value; }
+    void set_value(int v) { value = v; }
+};
+
+} // namespace reflect_test_ns
+
+REFLECT_VARS(reflect_test_ns::Namespaced, &reflect_test_ns::Namespaced::value);
+REFLECT_FUNCS(reflect_test_ns::Namespaced, &reflect_test_ns::Namespaced::get_value, &reflect_test_ns::Namespaced::set_value);
+
+struct SpacedFields {
+    int alpha = 1;
+    int beta = 2;
+};
+
+REFLECT_VARS(SpacedFields, &SpacedFields::alpha , &SpacedFields::beta);
+
+struct RvalueParameter {
+    int length = 0;
+    void take(std::string&& s) { length = static_cast<int>(s.size()); }
+};
+
+REFLECT_FUNCS(RvalueParameter, &RvalueParameter::take);
+
+struct FunctionsOnly {
+    int hidden = 5;
+    void ping() {}
+};
+
+REFLECT_FUNCS(FunctionsOnly, &FunctionsOnly::ping);
+
+void test_namespace_and_whitespace_names() {
+    std::cout << "\n=== Test 10: Namespace and Whitespace Names ===" << std::endl;
+
+    static_assert(reflect::detail::member_names<reflect_test_ns::Namespaced>()[0] == "value");
+    static_assert(reflect::detail::function_names<reflect_test_ns::Namespaced>()[0] == "get_value");
+    static_assert(reflect::detail::function_names<reflect_test_ns::Namespaced>()[1] == "set_value");
+    static_assert(reflect::detail::member_names<SpacedFields>()[0] == "alpha");
+    static_assert(reflect::detail::member_names<SpacedFields>()[1] == "beta");
+
+    reflect_test_ns::Namespaced n;
+    REFLECT_CHECK(std::any_cast<int>(Reflection<reflect_test_ns::Namespaced>::call(n, "get_value")) == 10);
+    Reflection<reflect_test_ns::Namespaced>::call(n, "set_value", 33);
+    REFLECT_CHECK(n.value == 33);
+    REFLECT_CHECK(Reflection<reflect_test_ns::Namespaced>::static_call<"get_value">(n) == 33);
+
+    std::cout << "[ok] Namespace and whitespace names work" << std::endl;
+}
+
+void test_rvalue_parameter() {
+    std::cout << "\n=== Test 11: Rvalue Reference Parameter ===" << std::endl;
+
+    RvalueParameter r;
+    Reflection<RvalueParameter>::call(r, "take", std::string("hello"));
+    REFLECT_CHECK(r.length == 5);
+
+    Reflection<RvalueParameter>::call_typed<void>(r, "take", std::string("hello!"));
+    REFLECT_CHECK(r.length == 6);
+
+    std::string lvalue = "x";
+    bool threw = false;
+    try {
+        Reflection<RvalueParameter>::call(r, "take", lvalue);
+    }
+    catch (const std::runtime_error&) {
+        threw = true;
+    }
+    REFLECT_CHECK(threw);
+
+    std::cout << "[ok] Rvalue reference parameter works" << std::endl;
+}
+
+void test_serialization_guards() {
+    std::cout << "\n=== Test 12: Serialization Guards ===" << std::endl;
+
+    static_assert(reflect::detail::Reflectable<FunctionsOnly>);
+    static_assert(!reflect::detail::Serializable<FunctionsOnly>);
+
+    auto data = serialize_binary(Person{ "æµ‹è¯•", 20, 1000.0, {} });
+    data.push_back(0);
+    bool threw = false;
+    try {
+        (void)deserialize_binary<Person>(data);
+    }
+    catch (const std::runtime_error&) {
+        threw = true;
+    }
+    REFLECT_CHECK(threw);
+
+    auto truncated = serialize_binary(42);
+    truncated.pop_back();
+    threw = false;
+    try {
+        (void)deserialize_binary<int>(truncated);
+    }
+    catch (const std::runtime_error&) {
+        threw = true;
+    }
+    REFLECT_CHECK(threw);
+
+    std::vector<uint8_t> bad_length = { 0xFF, 0xFF, 0xFF, 0xFF };
+    threw = false;
+    try {
+        std::string str;
+        reflect::BinaryDeserializer des(bad_length);
+        des.read(str);
+    }
+    catch (const std::runtime_error&) {
+        threw = true;
+    }
+    REFLECT_CHECK(threw);
+
+    std::cout << "[ok] Serialization guards work" << std::endl;
+}
+
 
 int test_reflection_main() {
     std::cout << "========================================" << std::endl;
@@ -307,6 +430,9 @@ int test_reflection_main() {
         test_call_virtual();
         test_call_typed();
         test_foreach_struct_members();
+        test_namespace_and_whitespace_names();
+        test_rvalue_parameter();
+        test_serialization_guards();
 
         std::cout << "\n========================================" << std::endl;
         std::cout << "All tests passed! [ok]" << std::endl;

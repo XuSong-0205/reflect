@@ -1,6 +1,6 @@
 /**
  * @file test_performance.cpp
- * @brief ·´Éä¿âĞÔÄÜ²âÊÔ - ¶Ô±ÈÖ±½Óµ÷ÓÃ¡¢¾²Ì¬µ÷ÓÃ¡¢¶¯Ì¬µ÷ÓÃ
+ * @brief åå°„åº“æ€§èƒ½æµ‹è¯• - å¯¹æ¯”ç›´æ¥è°ƒç”¨ã€é™æ€è°ƒç”¨ã€åŠ¨æ€è°ƒç”¨
  */
 
 #include <iostream>
@@ -8,6 +8,7 @@
 #include <vector>
 #include <random>
 #include <iomanip>
+#include <limits>
 #include "../reflect/reflect.hpp"
 #include "test.h"
 
@@ -15,7 +16,7 @@ using namespace reflect;
 using namespace std::chrono;
 
 // ============================================================================
-// ²âÊÔÀà¶¨Òå
+// æµ‹è¯•ç±»å®šä¹‰
 // ============================================================================
 
 struct Calculator {
@@ -23,18 +24,18 @@ struct Calculator {
 
     Calculator(double val = 0.0) : value(val) {}
 
-    // ÎŞ²Îº¯Êı
+    // æ— å‚å‡½æ•°
     void reset() { value = 0.0; }
 
-    // µ¥²Îº¯Êı
+    // å•å‚å‡½æ•°
     void add(double x) { value += x; }
 
-    // ¶à²Îº¯Êı
+    // å¤šå‚å‡½æ•°
     double compute(double a, double b, double c) const {
         return value + a * b + c;
     }
 
-    // Ğéº¯Êı£¨²âÊÔ¶àÌ¬¿ªÏú£©
+    // è™šå‡½æ•°ï¼ˆæµ‹è¯•å¤šæ€å¼€é”€ï¼‰
     virtual double virtual_compute(double x) const {
         return value + x;
     }
@@ -43,7 +44,7 @@ struct Calculator {
 REFLECT_VARS(Calculator, &Calculator::value);
 REFLECT_FUNCS(Calculator, &Calculator::reset, &Calculator::add, &Calculator::compute, &Calculator::virtual_compute);
 
-// ÅÉÉúÀà£¨²âÊÔĞéº¯Êı£©
+// æ´¾ç”Ÿç±»ï¼ˆæµ‹è¯•è™šå‡½æ•°ï¼‰
 struct AdvancedCalculator : Calculator {
     double virtual_compute(double x) const override {
         return value * 2 + x;
@@ -51,35 +52,35 @@ struct AdvancedCalculator : Calculator {
 };
 
 // ============================================================================
-// ĞÔÄÜ²âÊÔ¹¤¾ß
+// æ€§èƒ½æµ‹è¯•å·¥å…·
 // ============================================================================
 
-class PerfTimer {
-    high_resolution_clock::time_point start_;
-    const char* name_;
+// é€šè¿‡ volatile è¯»å–é˜»æ­¢ç¼–è¯‘å™¨åˆ é™¤æ²¡æœ‰è§‚æµ‹ç‚¹çš„è®¡ç®—
+template<typename T>
+inline void do_not_optimize(const T& value) {
+    volatile const unsigned char* p = reinterpret_cast<volatile const unsigned char*>(&value);
+    (void)*p;
+}
 
-public:
-    explicit PerfTimer(const char* name) : start_(high_resolution_clock::now()), name_(name) {}
-
-    ~PerfTimer() {
-        auto end = high_resolution_clock::now();
-        auto us = duration_cast<microseconds>(end - start_).count();
-        std::cout << std::left << std::setw(40) << name_ << ": " << std::right << std::setw(10) << us << " us";
-    }
-
-    // ÊÖ¶¯½áÊø²¢·µ»ØºÄÊ±£¨ÄÉÃë£©
-    static auto measure_ns(auto&& func, int iterations) {
-        auto start = high_resolution_clock::now();
+// æ¯ä¸ªåœºæ™¯åœ¨ setup ä¹‹åé‡å¤ repeats æ¬¡ï¼Œå–æœ€å¥½æˆç»©ï¼ˆns/callï¼‰
+template<typename Setup, typename Func>
+double measure_best_ns(Setup&& setup, Func&& func, int iterations, int repeats = 3) {
+    double best = (std::numeric_limits<double>::max)();
+    for (int repeat = 0; repeat < repeats; ++repeat) {
+        setup();
+        const auto start = steady_clock::now();
         for (int i = 0; i < iterations; ++i) {
             func();
         }
-        auto end = high_resolution_clock::now();
-        return duration_cast<nanoseconds>(end - start).count() / iterations;
+        const auto end = steady_clock::now();
+        const double ns_per_call = duration<double, std::nano>(end - start).count() / iterations;
+        if (ns_per_call < best) best = ns_per_call;
     }
-};
+    return best;
+}
 
 // ============================================================================
-// ¾ßÌåĞÔÄÜ²âÊÔ
+// å…·ä½“æ€§èƒ½æµ‹è¯•
 // ============================================================================
 
 void test_no_arg_call() {
@@ -87,31 +88,38 @@ void test_no_arg_call() {
     constexpr int ITERATIONS = 10'000'000;
 
     Calculator calc;
+    auto setup = [&]() { calc = Calculator{}; };
 
-    // 1. Ö±½Óµ÷ÓÃ
-    auto t1 = PerfTimer::measure_ns([&]() {
+    // 1. ç›´æ¥è°ƒç”¨
+    auto t1 = measure_best_ns(setup, [&]() {
         calc.reset();
-        }, ITERATIONS);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    // 2. ¾²Ì¬·´Éäµ÷ÓÃ
-    auto t2 = PerfTimer::measure_ns([&]() {
+    // 2. é™æ€åå°„è°ƒç”¨
+    auto t2 = measure_best_ns(setup, [&]() {
         Reflection<Calculator>::static_call<"reset">(calc);
-        }, ITERATIONS);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    // 3. ¶¯Ì¬·´Éäµ÷ÓÃ
-    auto t3 = PerfTimer::measure_ns([&]() {
-        Reflection<Calculator>::call(calc, "reset");
-        }, ITERATIONS);
+    // 3. åŠ¨æ€åå°„è°ƒç”¨
+    auto t3 = measure_best_ns(setup, [&]() {
+        auto result = Reflection<Calculator>::call(calc, "reset");
+        do_not_optimize(result);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    // 4. ¶¯Ì¬·´Éäµ÷ÓÃ£¨ÀàĞÍ»¯¿ìËÙÂ·¾¶£©
-    auto t4 = PerfTimer::measure_ns([&]() {
+    // 4. åŠ¨æ€åå°„è°ƒç”¨ï¼ˆç±»å‹åŒ–å¿«é€Ÿè·¯å¾„ï¼‰
+    auto t4 = measure_best_ns(setup, [&]() {
         Reflection<Calculator>::call_typed<void>(calc, "reset");
-        }, ITERATIONS);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    std::cout << "Direct call:           " << std::setw(6) << t1 << " ns/call (" << std::fixed << std::setprecision(2) << (double)t3 / t1 << "x faster than dynamic)\n";
-    std::cout << "Static call:           " << std::setw(6) << t2 << " ns/call (" << std::fixed << std::setprecision(2) << (double)t3 / t2 << "x faster than dynamic)\n";
-    std::cout << "Dynamic call:          " << std::setw(6) << t3 << " ns/call\n";
-    std::cout << "Dynamic typed call:    " << std::setw(6) << t4 << " ns/call (" << std::fixed << std::setprecision(2) << (double)t3 / t4 << "x faster than dynamic)\n";
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Direct call:           " << t1 << " ns/call\n";
+    std::cout << "Static call:           " << t2 << " ns/call\n";
+    std::cout << "Dynamic call:          " << t3 << " ns/call\n";
+    std::cout << "Dynamic typed call:    " << t4 << " ns/call\n";
 }
 
 void test_single_arg_call() {
@@ -123,42 +131,50 @@ void test_single_arg_call() {
     std::mt19937 gen(rd());
     std::uniform_real_distribution<> dis(0.0, 100.0);
 
-    // Ô¤Éú³ÉËæ»úÊı£¬±ÜÃâ²âÁ¿Ëæ»úÊıÉú³ÉÊ±¼ä
+    // é¢„ç”Ÿæˆéšæœºæ•°ï¼Œé¿å…æµ‹é‡éšæœºæ•°ç”Ÿæˆæ—¶é—´
     std::vector<double> random_values;
     random_values.reserve(ITERATIONS);
     for (int i = 0; i < ITERATIONS; ++i) {
         random_values.push_back(dis(gen));
     }
 
-    // 1. Ö±½Óµ÷ÓÃ
-    auto t1 = PerfTimer::measure_ns([&]() {
-        static int idx = 0;
-        calc.add(random_values[idx++ % ITERATIONS]);
-        }, ITERATIONS);
+    size_t idx = 0;
+    auto setup = [&]() {
+        calc = Calculator{};
+        idx = 0;
+    };
 
-    // 2. ¾²Ì¬·´Éäµ÷ÓÃ
-    auto t2 = PerfTimer::measure_ns([&]() {
-        static int idx = 0;
-        Reflection<Calculator>::static_call<"add">(calc, random_values[idx++ % ITERATIONS]);
-        }, ITERATIONS);
+    // 1. ç›´æ¥è°ƒç”¨
+    auto t1 = measure_best_ns(setup, [&]() {
+        calc.add(random_values[idx++]);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    // 3. ¶¯Ì¬·´Éäµ÷ÓÃ
-    auto t3 = PerfTimer::measure_ns([&]() {
-        static int idx = 0;
-        Reflection<Calculator>::call(calc, "add", random_values[idx++ % ITERATIONS]);
-        }, ITERATIONS);
+    // 2. é™æ€åå°„è°ƒç”¨
+    auto t2 = measure_best_ns(setup, [&]() {
+        Reflection<Calculator>::static_call<"add">(calc, random_values[idx++]);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    // 4. ¶¯Ì¬·´Éäµ÷ÓÃ£¨ÀàĞÍ»¯¿ìËÙÂ·¾¶£©
-    auto t4 = PerfTimer::measure_ns([&]() {
-        static int idx = 0;
-        Reflection<Calculator>::call_typed<void>(calc, "add", random_values[idx++ % ITERATIONS]);
-        }, ITERATIONS);
+    // 3. åŠ¨æ€åå°„è°ƒç”¨
+    auto t3 = measure_best_ns(setup, [&]() {
+        auto result = Reflection<Calculator>::call(calc, "add", random_values[idx++]);
+        do_not_optimize(result);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    std::cout << "Direct call:           " << std::setw(6) << t1 << " ns/call\n";
-    std::cout << "Static call:           " << std::setw(6) << t2 << " ns/call\n";
-    std::cout << "Dynamic call:          " << std::setw(6) << t3 << " ns/call\n";
-    std::cout << "Dynamic typed call:    " << std::setw(6) << t4 << " ns/call\n";
-    std::cout << "Dynamic overhead:      " << std::setw(6) << (t3 - t1) << " ns/call (" << std::fixed << std::setprecision(1) << (double)t3 / t1 << "x slower)\n";
+    // 4. åŠ¨æ€åå°„è°ƒç”¨ï¼ˆç±»å‹åŒ–å¿«é€Ÿè·¯å¾„ï¼‰
+    auto t4 = measure_best_ns(setup, [&]() {
+        Reflection<Calculator>::call_typed<void>(calc, "add", random_values[idx++]);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
+
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Direct call:           " << t1 << " ns/call\n";
+    std::cout << "Static call:           " << t2 << " ns/call\n";
+    std::cout << "Dynamic call:          " << t3 << " ns/call\n";
+    std::cout << "Dynamic typed call:    " << t4 << " ns/call\n";
+    std::cout << "Dynamic overhead:      " << (t3 - t1) << " ns/call\n";
 }
 
 void test_multi_arg_call() {
@@ -166,35 +182,37 @@ void test_multi_arg_call() {
     constexpr int ITERATIONS = 5'000'000;
 
     Calculator calc{ 100.0 };
+    auto setup = [&]() { calc = Calculator{ 100.0 }; };
 
-    // 1. Ö±½Óµ÷ÓÃ
-    auto t1 = PerfTimer::measure_ns([&]() {
-        volatile double result = calc.compute(1.0, 2.0, 3.0);
-        (void)result;
-        }, ITERATIONS);
+    // 1. ç›´æ¥è°ƒç”¨
+    auto t1 = measure_best_ns(setup, [&]() {
+        double result = calc.compute(1.0, 2.0, 3.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    // 2. ¾²Ì¬·´Éäµ÷ÓÃ
-    auto t2 = PerfTimer::measure_ns([&]() {
-        volatile double result = Reflection<Calculator>::static_call<"compute">(calc, 1.0, 2.0, 3.0);
-        (void)result;
-        }, ITERATIONS);
+    // 2. é™æ€åå°„è°ƒç”¨
+    auto t2 = measure_best_ns(setup, [&]() {
+        double result = Reflection<Calculator>::static_call<"compute">(calc, 1.0, 2.0, 3.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    // 3. ¶¯Ì¬·´Éäµ÷ÓÃ
-    auto t3 = PerfTimer::measure_ns([&]() {
-        volatile std::any result = Reflection<Calculator>::call(calc, "compute", 1.0, 2.0, 3.0);
-        (void)result;
-        }, ITERATIONS);
+    // 3. åŠ¨æ€åå°„è°ƒç”¨
+    auto t3 = measure_best_ns(setup, [&]() {
+        auto result = Reflection<Calculator>::call(calc, "compute", 1.0, 2.0, 3.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    // 4. ¶¯Ì¬·´Éäµ÷ÓÃ£¨ÀàĞÍ»¯¿ìËÙÂ·¾¶£©
-    auto t4 = PerfTimer::measure_ns([&]() {
-        volatile double result = Reflection<Calculator>::call_typed<double>(calc, "compute", 1.0, 2.0, 3.0);
-        (void)result;
-        }, ITERATIONS);
+    // 4. åŠ¨æ€åå°„è°ƒç”¨ï¼ˆç±»å‹åŒ–å¿«é€Ÿè·¯å¾„ï¼‰
+    auto t4 = measure_best_ns(setup, [&]() {
+        double result = Reflection<Calculator>::call_typed<double>(calc, "compute", 1.0, 2.0, 3.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    std::cout << "Direct call:           " << std::setw(6) << t1 << " ns/call\n";
-    std::cout << "Static call:           " << std::setw(6) << t2 << " ns/call\n";
-    std::cout << "Dynamic call:          " << std::setw(6) << t3 << " ns/call\n";
-    std::cout << "Dynamic typed call:    " << std::setw(6) << t4 << " ns/call\n";
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Direct call:           " << t1 << " ns/call\n";
+    std::cout << "Static call:           " << t2 << " ns/call\n";
+    std::cout << "Dynamic call:          " << t3 << " ns/call\n";
+    std::cout << "Dynamic typed call:    " << t4 << " ns/call\n";
 }
 
 void test_virtual_call() {
@@ -203,124 +221,157 @@ void test_virtual_call() {
 
     AdvancedCalculator adv_calc;
     Calculator* base_ptr = &adv_calc;
+    auto setup = [&]() { adv_calc.value = 0.0; };
 
-    // 1. Ö±½ÓĞéµ÷ÓÃ
-    auto t1 = PerfTimer::measure_ns([&]() {
-        volatile double result = base_ptr->virtual_compute(5.0);
-        (void)result;
-        }, ITERATIONS);
+    // 1. ç›´æ¥è™šè°ƒç”¨
+    auto t1 = measure_best_ns(setup, [&]() {
+        double result = base_ptr->virtual_compute(5.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    // 2. ¾²Ì¬·´Éäµ÷ÓÃ£¨Í¨¹ı»ùÀà£©
-    auto t2 = PerfTimer::measure_ns([&]() {
-        volatile double result = Reflection<Calculator>::static_call<"virtual_compute">(*base_ptr, 5.0);
-        (void)result;
-        }, ITERATIONS);
+    // 2. é™æ€åå°„è°ƒç”¨ï¼ˆé€šè¿‡åŸºç±»ï¼‰
+    auto t2 = measure_best_ns(setup, [&]() {
+        double result = Reflection<Calculator>::static_call<"virtual_compute">(*base_ptr, 5.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    // 3. ¶¯Ì¬·´Éäµ÷ÓÃ£¨Í¨¹ı»ùÀà£©
-    auto t3 = PerfTimer::measure_ns([&]() {
-        volatile std::any result = Reflection<Calculator>::call(*base_ptr, "virtual_compute", 5.0);
-        (void)result;
-        }, ITERATIONS);
+    // 3. åŠ¨æ€åå°„è°ƒç”¨ï¼ˆé€šè¿‡åŸºç±»ï¼‰
+    auto t3 = measure_best_ns(setup, [&]() {
+        auto result = Reflection<Calculator>::call(*base_ptr, "virtual_compute", 5.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    std::cout << "Direct virtual call:   " << std::setw(6) << t1 << " ns/call\n";
-    std::cout << "Static virtual call:   " << std::setw(6) << t2 << " ns/call\n";
-    std::cout << "Dynamic virtual call:  " << std::setw(6) << t3 << " ns/call\n";
-    std::cout << "Reflection overhead on virtual: " << (t2 - t1) << " ns (static), " << (t3 - t1) << " ns (dynamic)\n";
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Direct virtual call:   " << t1 << " ns/call\n";
+    std::cout << "Static virtual call:   " << t2 << " ns/call\n";
+    std::cout << "Dynamic virtual call:  " << t3 << " ns/call\n";
+    std::cout << "Static minus direct:   " << (t2 - t1) << " ns\n";
+    std::cout << "Dynamic minus direct:  " << (t3 - t1) << " ns\n";
 }
 
 void test_mixed_workload() {
     std::cout << "\n=== Test 5: Mixed Workload (Simulate Real Usage) ===" << std::endl;
     constexpr int ITERATIONS = 1'000'000;
+    constexpr int CALC_COUNT = 1000;
+
+    struct Operation {
+        int index;
+        double value;
+        bool reset;
+    };
+
+    std::mt19937 gen(20260320);
+    std::uniform_int_distribution<int> calc_dis(0, CALC_COUNT - 1);
+    std::uniform_real_distribution<double> val_dis(0.0, 10.0);
+    std::bernoulli_distribution reset_dis(0.2);
+
+    std::vector<Operation> operations;
+    operations.reserve(ITERATIONS);
+    for (int i = 0; i < ITERATIONS; ++i) {
+        operations.push_back({ calc_dis(gen), val_dis(gen), reset_dis(gen) });
+    }
 
     std::vector<Calculator> calcs;
-    for (int i = 0; i < 1000; ++i) {
+    calcs.reserve(CALC_COUNT);
+    for (int i = 0; i < CALC_COUNT; ++i) {
         calcs.push_back(Calculator{ static_cast<double>(i) });
     }
 
-    std::random_device rd;
-    std::mt19937 gen(rd());
-    std::uniform_int_distribution<> calc_dis(0, 999);
-    std::uniform_real_distribution<> val_dis(0.0, 10.0);
+    size_t op_index = 0;
+    auto setup = [&]() {
+        for (int i = 0; i < CALC_COUNT; ++i) {
+            calcs[i].value = static_cast<double>(i);
+        }
+        op_index = 0;
+    };
 
-    // ³¡¾°1£ºÈ«²¿Ö±½Óµ÷ÓÃ£¨×îÓÅÇé¿ö£©
-    auto t1 = PerfTimer::measure_ns([&]() {
-        auto& calc = calcs[calc_dis(gen)];
-        calc.add(val_dis(gen));
-        if (calc.value > 5000) calc.reset();
-        }, ITERATIONS);
+    // åœºæ™¯1ï¼šå…¨éƒ¨ç›´æ¥è°ƒç”¨ï¼ˆæœ€ä¼˜æƒ…å†µï¼‰
+    auto t1 = measure_best_ns(setup, [&]() {
+        const Operation& op = operations[op_index++];
+        Calculator& calc = calcs[op.index];
+        if (op.reset) calc.reset();
+        else calc.add(op.value);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    // ³¡¾°2£ºÈ«²¿¾²Ì¬µ÷ÓÃ£¨±àÒëÆÚÈ·¶¨£©
-    auto t2 = PerfTimer::measure_ns([&]() {
-        auto& calc = calcs[calc_dis(gen)];
-        Reflection<Calculator>::static_call<"add">(calc, val_dis(gen));
-        if (calc.value > 5000) Reflection<Calculator>::static_call<"reset">(calc);
-        }, ITERATIONS);
+    // åœºæ™¯2ï¼šå…¨éƒ¨é™æ€è°ƒç”¨ï¼ˆç¼–è¯‘æœŸç¡®å®šï¼‰
+    auto t2 = measure_best_ns(setup, [&]() {
+        const Operation& op = operations[op_index++];
+        Calculator& calc = calcs[op.index];
+        if (op.reset) Reflection<Calculator>::static_call<"reset">(calc);
+        else Reflection<Calculator>::static_call<"add">(calc, op.value);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    // ³¡¾°3£º¶¯Ì¬µ÷ÓÃ£¨ÅäÖÃÇı¶¯£¬Èç´ÓÎÄ¼ş¶ÁÈ¡º¯ÊıÃû£©
-    // Ä£Äâ£º80% add, 20% reset
-    auto t3 = PerfTimer::measure_ns([&]() {
-        auto& calc = calcs[calc_dis(gen)];
-        if (calc_dis(gen) % 5 == 0) {
-            Reflection<Calculator>::call(calc, "reset");
+    // åœºæ™¯3ï¼šåŠ¨æ€è°ƒç”¨ï¼ˆé…ç½®é©±åŠ¨ï¼Œå¦‚ä»æ–‡ä»¶è¯»å–å‡½æ•°åï¼‰
+    auto t3 = measure_best_ns(setup, [&]() {
+        const Operation& op = operations[op_index++];
+        Calculator& calc = calcs[op.index];
+        if (op.reset) {
+            auto result = Reflection<Calculator>::call(calc, "reset");
+            do_not_optimize(result);
         }
         else {
-            Reflection<Calculator>::call(calc, "add", val_dis(gen));
+            auto result = Reflection<Calculator>::call(calc, "add", op.value);
+            do_not_optimize(result);
         }
-        }, ITERATIONS);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    // ³¡¾°4£º¶¯Ì¬µ÷ÓÃ + ÀàĞÍ»¯¿ìËÙÂ·¾¶
-    auto t4 = PerfTimer::measure_ns([&]() {
-        auto& calc = calcs[calc_dis(gen)];
-        if (calc_dis(gen) % 5 == 0) {
-            Reflection<Calculator>::call_typed<void>(calc, "reset");
-        }
-        else {
-            Reflection<Calculator>::call_typed<void>(calc, "add", val_dis(gen));
-        }
-        }, ITERATIONS);
+    // åœºæ™¯4ï¼šåŠ¨æ€è°ƒç”¨ + ç±»å‹åŒ–å¿«é€Ÿè·¯å¾„
+    auto t4 = measure_best_ns(setup, [&]() {
+        const Operation& op = operations[op_index++];
+        Calculator& calc = calcs[op.index];
+        if (op.reset) Reflection<Calculator>::call_typed<void>(calc, "reset");
+        else Reflection<Calculator>::call_typed<void>(calc, "add", op.value);
+        do_not_optimize(calc.value);
+    }, ITERATIONS);
 
-    std::cout << "Direct mixed:          " << std::setw(6) << t1 << " ns/op\n";
-    std::cout << "Static mixed:          " << std::setw(6) << t2 << " ns/op\n";
-    std::cout << "Dynamic mixed:         " << std::setw(6) << t3 << " ns/op\n";
-    std::cout << "Dynamic typed mixed:   " << std::setw(6) << t4 << " ns/op\n";
-    std::cout << "Dynamic vs Direct:     " << std::fixed << std::setprecision(1) << (double)t3 / t1 << "x slower\n";
-    std::cout << "DynamicTyped vs Direct:" << std::fixed << std::setprecision(1) << (double)t4 / t1 << "x slower\n";
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Direct mixed:          " << t1 << " ns/op\n";
+    std::cout << "Static mixed:          " << t2 << " ns/op\n";
+    std::cout << "Dynamic mixed:         " << t3 << " ns/op\n";
+    std::cout << "Dynamic typed mixed:   " << t4 << " ns/op\n";
+    if (t1 > 0.0) {
+        std::cout << "Dynamic / Direct:      " << (t3 / t1) << "x\n";
+        std::cout << "DynamicTyped / Direct: " << (t4 / t1) << "x\n";
+    }
 }
 
-void test_compile_time_impact() {
-    std::cout << "\n=== Test 6: Compile-Time vs Runtime Binding ===" << std::endl;
-
-    // ²âÊÔ£º±àÒëÆÚ×Ö·û´® vs ÔËĞĞÊ±×Ö·û´®¹¹Ôì
+void test_name_binding() {
+    std::cout << "\n=== Test 6: Compile-Time vs Runtime Name Binding ===" << std::endl;
     constexpr int ITERATIONS = 5'000'000;
 
     Calculator calc;
+    auto setup = [&]() { calc = Calculator{}; };
 
-    // 1. ±àÒëÆÚÈ·¶¨µÄ×Ö·û´®£¨±àÒëÆÚ¹şÏ££©
-    auto t1 = PerfTimer::measure_ns([&]() {
-        // ±àÒëÆÚ¼ÆËã£¬Áã¿ªÏú
-        Reflection<Calculator>::static_call<"add">(calc, 1.0);
-        }, ITERATIONS);
+    // 1. ç¼–è¯‘æœŸåå­—ï¼ˆstatic_callï¼‰
+    auto t1 = measure_best_ns(setup, [&]() {
+        double result = Reflection<Calculator>::static_call<"compute">(calc, 1.0, 2.0, 3.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    // 2. ÔËĞĞÊ±¹¹ÔìµÄ×Ö·û´®£¨ĞèÒª¹şÏ£¼ÆËã£©
-    std::string func_name = "add";
-    auto t2 = PerfTimer::measure_ns([&]() {
-        // ÔËĞĞÊ±¹şÏ£¼ÆËã + ²éÕÒ
-        Reflection<Calculator>::call(calc, func_name, 1.0);
-        }, ITERATIONS);
+    // 2. è¿è¡Œæ—¶ string å˜é‡é‡Œçš„åå­—
+    std::string func_name = "compute";
+    auto t2 = measure_best_ns(setup, [&]() {
+        auto result = Reflection<Calculator>::call(calc, func_name, 1.0, 2.0, 3.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    // 3. ÔËĞĞÊ±×Ö·û´®×ÖÃæÁ¿£¨¹şÏ£¿É»º´æ£©
-    auto t3 = PerfTimer::measure_ns([&]() {
-        Reflection<Calculator>::call(calc, "add", 1.0);  // ±àÒëÆ÷¿ÉÄÜ»º´æ¹şÏ£
-        }, ITERATIONS);
+    // 3. å­—é¢é‡åå­—ï¼ˆç¼–è¯‘å™¨å¯èƒ½åšå¸¸é‡æŠ˜å ï¼‰
+    auto t3 = measure_best_ns(setup, [&]() {
+        auto result = Reflection<Calculator>::call(calc, "compute", 1.0, 2.0, 3.0);
+        do_not_optimize(result);
+    }, ITERATIONS);
 
-    std::cout << "Compile-time bound:    " << std::setw(6) << t1 << " ns/call\n";
-    std::cout << "Runtime string var:    " << std::setw(6) << t2 << " ns/call\n";
-    std::cout << "Runtime string literal:" << std::setw(6) << t3 << " ns/call\n";
-    std::cout << "String lookup cost:    " << (t2 - t1) << " ns\n";
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Compile-time bound:    " << t1 << " ns/call\n";
+    std::cout << "Runtime string var:    " << t2 << " ns/call\n";
+    std::cout << "Runtime string literal:" << t3 << " ns/call\n";
 }
 
 // ============================================================================
-// Ö÷º¯Êı
+// ä¸»å‡½æ•°
 // ============================================================================
 
 int test_performance_main() {
@@ -330,8 +381,9 @@ int test_performance_main() {
     std::cout << "Compiler: " << _MSC_VER << std::endl;
     std::cout << "Platform: " << (sizeof(void*) == 8 ? "x64" : "x86") << std::endl;
     std::cout << "Iterations: 5-10 million per test" << std::endl;
+    std::cout << "Timing: best of 3 runs (Release build only)" << std::endl;
 
-    // Ô¤ÈÈ£¬±ÜÃâÀäÆô¶¯Ó°Ïì
+    // é¢„çƒ­ï¼Œé¿å…å†·å¯åŠ¨å½±å“
     {
         Calculator calc;
         for (int i = 0; i < 100000; ++i) {
@@ -339,6 +391,7 @@ int test_performance_main() {
             Reflection<Calculator>::static_call<"add">(calc, 1.0);
             Reflection<Calculator>::call(calc, "add", 1.0);
         }
+        do_not_optimize(calc.value);
     }
 
     test_no_arg_call();
@@ -346,7 +399,7 @@ int test_performance_main() {
     test_multi_arg_call();
     test_virtual_call();
     test_mixed_workload();
-    test_compile_time_impact();
+    test_name_binding();
 
     std::cout << "\n========================================" << std::endl;
     std::cout << "Performance Test Complete" << std::endl;
